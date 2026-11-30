@@ -186,7 +186,7 @@ jobs:
           set -euo pipefail
           echo "::group::Installing Core Test Dependencies"
           python3 -m pip install --upgrade pip
-          python3 -m pip install pyyaml cryptography
+          python3 -m pip install setuptools wheel pyyaml cryptography
           echo "::endgroup::"
 
       - name: "Execute Precision Unit Test Suite"
@@ -300,6 +300,10 @@ jobs:
           "${VENV_DIR}/bin/pip" install --upgrade pip
           "${VENV_DIR}/bin/pip" install pyyaml cryptography "${WHEEL_PATH}"
 
+          WORK_DIR="/tmp/infraflow-wheel-smoke-${{ matrix.python-version }}"
+          mkdir -p "${WORK_DIR}"
+          cd "${WORK_DIR}"
+
           # Verify package location is within venv site-packages
           "${VENV_DIR}/bin/python" -c "
           import infraflow, sys
@@ -307,10 +311,6 @@ jobs:
           assert '${VENV_DIR}' in pkg_file, f'Package not in venv site-packages: {pkg_file}'
           print(f'Wheel installed at: {pkg_file}')
           "
-
-          WORK_DIR="/tmp/infraflow-wheel-smoke-${{ matrix.python-version }}"
-          mkdir -p "${WORK_DIR}"
-          cd "${WORK_DIR}"
 
           env -i PATH="${VENV_DIR}/bin:/usr/local/bin:/usr/bin:/bin" HOME="${HOME}" \
             infraflow --version
@@ -344,6 +344,10 @@ jobs:
           "${VENV_DIR}/bin/pip" install --upgrade pip
           "${VENV_DIR}/bin/pip" install pyyaml cryptography "${SDIST_PATH}"
 
+          WORK_DIR="/tmp/infraflow-sdist-smoke-${{ matrix.python-version }}"
+          mkdir -p "${WORK_DIR}"
+          cd "${WORK_DIR}"
+
           # Verify package location and verified build SHA preservation from sdist
           "${VENV_DIR}/bin/python" -c "
           import infraflow, sys
@@ -354,10 +358,6 @@ jobs:
           assert sha, 'Failed to preserve verified platform build SHA from sdist'
           print(f'Sdist installed at: {pkg_file} with build SHA: {sha}')
           "
-
-          WORK_DIR="/tmp/infraflow-sdist-smoke-${{ matrix.python-version }}"
-          mkdir -p "${WORK_DIR}"
-          cd "${WORK_DIR}"
 
           env -i PATH="${VENV_DIR}/bin:/usr/local/bin:/usr/bin:/bin" HOME="${HOME}" \
             infraflow --version
@@ -383,7 +383,7 @@ jobs:
       - name: "Run Standalone Packaging Regression Test Suite"
         run: |
           set -euo pipefail
-          echo "::group::Running 23 packaging regression tests"
+          echo "::group::Running 31 packaging regression tests"
           python3 tests/test_standalone_packaging.py -v
           echo "::endgroup::"
 
