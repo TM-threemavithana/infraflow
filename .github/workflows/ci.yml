@@ -231,6 +231,27 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: "Setup HashiCorp Terraform (${{ env.TERRAFORM_VERSION }})"
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: "Install & Verify Conftest Binary (SHA256 Verified)"
+        run: |
+          set -euo pipefail
+          echo "::group::Downloading and verifying Conftest v0.71.1"
+          CONFTEST_VER="0.71.1"
+          CONFTEST_SHA="c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985"
+          curl -sSfL -o /tmp/conftest.tar.gz "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VER}/conftest_${CONFTEST_VER}_Linux_x86_64.tar.gz"
+          echo "${CONFTEST_SHA}  /tmp/conftest.tar.gz" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          tar -xzf /tmp/conftest.tar.gz -C "${RUNNER_TEMP}/bin" conftest
+          chmod +x "${RUNNER_TEMP}/bin/conftest"
+          rm -f /tmp/conftest.tar.gz
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+          echo "::endgroup::"
+
       - name: "Install Build Tooling & Dependencies"
         run: |
           set -euo pipefail
@@ -312,22 +333,22 @@ jobs:
           print(f'Wheel installed at: {pkg_file}')
           "
 
-          env -i PATH="${VENV_DIR}/bin:/usr/local/bin:/usr/bin:/bin" HOME="${HOME}" \
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
             infraflow --version
 
-          env -i PATH="${VENV_DIR}/bin:/usr/local/bin:/usr/bin:/bin" HOME="${HOME}" \
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
             infraflow --help
 
-          env -i PATH="${VENV_DIR}/bin:/usr/local/bin:/usr/bin:/bin" HOME="${HOME}" \
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
             infraflow doctor --json
 
-          env -i PATH="${VENV_DIR}/bin:/usr/local/bin:/usr/bin:/bin" HOME="${HOME}" \
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
             infraflow init -n smoke-consumer-wheel -a provider-neutral -o ./smoke-consumer-wheel --platform-sha 165e03fd0a71c5dda74ea358c7107b268ac61c97
 
-          env -i PATH="${VENV_DIR}/bin:/usr/local/bin:/usr/bin:/bin" HOME="${HOME}" \
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
             infraflow validate --config ./smoke-consumer-wheel/infraflow.config.yaml --json
 
-          env -i PATH="${VENV_DIR}/bin:/usr/local/bin:/usr/bin:/bin" HOME="${HOME}" \
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
             infraflow lock inspect infraflow/locks/v1/aws/111122223333/us-east-1/vpc/prod.lock
 
           echo "Standalone wheel verification passed for Python ${{ matrix.python-version }}."
@@ -359,22 +380,22 @@ jobs:
           print(f'Sdist installed at: {pkg_file} with build SHA: {sha}')
           "
 
-          env -i PATH="${VENV_DIR}/bin:/usr/local/bin:/usr/bin:/bin" HOME="${HOME}" \
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
             infraflow --version
 
-          env -i PATH="${VENV_DIR}/bin:/usr/local/bin:/usr/bin:/bin" HOME="${HOME}" \
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
             infraflow --help
 
-          env -i PATH="${VENV_DIR}/bin:/usr/local/bin:/usr/bin:/bin" HOME="${HOME}" \
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
             infraflow doctor --json
 
-          env -i PATH="${VENV_DIR}/bin:/usr/local/bin:/usr/bin:/bin" HOME="${HOME}" \
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
             infraflow init -n smoke-consumer-sdist -a provider-neutral -o ./smoke-consumer-sdist --platform-sha 165e03fd0a71c5dda74ea358c7107b268ac61c97
 
-          env -i PATH="${VENV_DIR}/bin:/usr/local/bin:/usr/bin:/bin" HOME="${HOME}" \
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
             infraflow validate --config ./smoke-consumer-sdist/infraflow.config.yaml --json
 
-          env -i PATH="${VENV_DIR}/bin:/usr/local/bin:/usr/bin:/bin" HOME="${HOME}" \
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
             infraflow lock inspect infraflow/locks/v1/aws/111122223333/us-east-1/vpc/prod.lock
 
           echo "Standalone sdist verification passed for Python ${{ matrix.python-version }}."
