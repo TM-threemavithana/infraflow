@@ -6,7 +6,7 @@ Permanently verifies that InfraFlow is 100% installable, distributable, and oper
 via standard Python wheels (.whl) and source distributions (.tar.gz), running independently
 of the git repository checkout with zero dependencies on the platform source tree.
 
-Covers 23 comprehensive packaging regression test cases:
+Covers 31 comprehensive packaging regression test cases:
   1.  Wheel build success (standard PEP 517 build).
   2.  Sdist build success (standard PEP 517 build).
   3.  Wheel archive contains all core platform Python modules.
@@ -30,6 +30,14 @@ Covers 23 comprehensive packaging regression test cases:
   21. Resource path traversal rejection (fail-closed security).
   22. Cross-version traversable resource materialization (Python 3.10/3.11/3.12).
   23. Source checkout backward compatibility (zero performance impact in repo).
+  24. Wheel installation verified build SHA discovery without stale fallbacks.
+  25. Sdist installation verified build SHA preservation from build_metadata.json.
+  26. Clean virtualenv sdist installation and complete standalone CLI smoke suite.
+  27. Missing or invalid metadata returns None without returning stale fallbacks.
+  28. Scaffolding fails safely with ScaffoldingError when platform SHA is unverified.
+  29. Security: Malicious script execution prevention (sentinel never touched, rejection occurs before import).
+  30. Security: Resource subpath traversal hardening (null bytes, absolute paths, traversal components, unapproved roots).
+  31. Cache invalidation on build SHA change (distinct cache identities, no stale cache contamination).
 """
 
 import json
@@ -109,20 +117,33 @@ class TestStandalonePackaging(unittest.TestCase):
         cls.sdist_path = sdists[0]
 
         # 2. Create isolated virtual environment
-        cls.venv_dir = cls.work_dir / "test_venv"
-        venv.create(str(cls.venv_dir), system_site_packages=True, with_pip=True)
+        # 2. Create isolated virtual environments for wheel and sdist
+        cls.wheel_venv_dir = cls.work_dir / "wheel_venv"
+        cls.venv_dir = cls.wheel_venv_dir  # Preserved for backward-compatibility
+        venv.create(str(cls.wheel_venv_dir), system_site_packages=True, with_pip=True)
 
-        # Determine venv binaries
+        cls.sdist_venv_dir = cls.work_dir / "sdist_venv"
+        venv.create(str(cls.sdist_venv_dir), system_site_packages=True, with_pip=True)
+
+        # Determine wheel venv binaries
         if sys.platform == "win32":
-            cls.venv_python = cls.venv_dir / "Scripts" / "python.exe"
-            cls.venv_pip = cls.venv_dir / "Scripts" / "pip.exe"
-            cls.venv_cli = cls.venv_dir / "Scripts" / "infraflow.exe"
-        else:
-            cls.venv_python = cls.venv_dir / "bin" / "python"
-            cls.venv_pip = cls.venv_dir / "bin" / "pip"
-            cls.venv_cli = cls.venv_dir / "bin" / "infraflow"
+            cls.venv_python = cls.wheel_venv_dir / "Scripts" / "python.exe"
+            cls.venv_pip = cls.wheel_venv_dir / "Scripts" / "pip.exe"
+            cls.venv_cli = cls.wheel_venv_dir / "Scripts" / "infraflow.exe"
 
-        # Install wheel into the venv so every test has the entrypoint available
+            cls.sdist_python = cls.sdist_venv_dir / "Scripts" / "python.exe"
+            cls.sdist_pip = cls.sdist_venv_dir / "Scripts" / "pip.exe"
+            cls.sdist_cli = cls.sdist_venv_dir / "Scripts" / "infraflow.exe"
+        else:
+            cls.venv_python = cls.wheel_venv_dir / "bin" / "python"
+            cls.venv_pip = cls.wheel_venv_dir / "bin" / "pip"
+            cls.venv_cli = cls.wheel_venv_dir / "bin" / "infraflow"
+
+            cls.sdist_python = cls.sdist_venv_dir / "bin" / "python"
+            cls.sdist_pip = cls.sdist_venv_dir / "bin" / "pip"
+            cls.sdist_cli = cls.sdist_venv_dir / "bin" / "infraflow"
+
+        # Install wheel into wheel_venv
         install_res = subprocess.run(
             [str(cls.venv_pip), "install", "--force-reinstall", "--no-deps", str(cls.wheel_path)],
             capture_output=True,
@@ -131,6 +152,16 @@ class TestStandalonePackaging(unittest.TestCase):
         )
         if install_res.returncode != 0:
             raise RuntimeError(f"Failed to install wheel in venv:\n{install_res.stderr}\n{install_res.stdout}")
+
+        # Install sdist into sdist_venv
+        install_sdist_res = subprocess.run(
+            [str(cls.sdist_pip), "install", "--force-reinstall", "--no-deps", str(cls.sdist_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if install_sdist_res.returncode != 0:
+            raise RuntimeError(f"Failed to install sdist in venv:\n{install_sdist_res.stderr}\n{install_sdist_res.stdout}")
 
         # 3. Dedicated clean external working directory (strictly outside repo)
         cls.external_run_dir = cls.work_dir / "external_run"
@@ -153,7 +184,7 @@ class TestStandalonePackaging(unittest.TestCase):
         cls.temp_dir.cleanup()
 
     def _run_cli(self, args: list, expect_returncode: int = 0) -> subprocess.CompletedProcess:
-        """Executes the installed infraflow CLI binary strictly outside the repo."""
+        """Executes the wheel-installed infraflow CLI binary strictly outside the repo."""
         cmd = [str(self.venv_cli)] + args
         res = subprocess.run(
             cmd,
@@ -168,6 +199,26 @@ class TestStandalonePackaging(unittest.TestCase):
                 res.returncode,
                 expect_returncode,
                 f"Command '{' '.join(cmd)}' returned {res.returncode} (expected {expect_returncode}).\n"
+                f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}",
+            )
+        return res
+
+    def _run_sdist_cli(self, args: list, expect_returncode: int = 0) -> subprocess.CompletedProcess:
+        """Executes the sdist-installed infraflow CLI binary strictly outside the repo."""
+        cmd = [str(self.sdist_cli)] + args
+        res = subprocess.run(
+            cmd,
+            cwd=str(self.external_run_dir),
+            capture_output=True,
+            text=True,
+            env=self.clean_env,
+            check=False,
+        )
+        if expect_returncode is not None:
+            self.assertEqual(
+                res.returncode,
+                expect_returncode,
+                f"Sdist command '{' '.join(cmd)}' returned {res.returncode} (expected {expect_returncode}).\n"
                 f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}",
             )
         return res
@@ -257,7 +308,7 @@ class TestStandalonePackaging(unittest.TestCase):
             meta = json.loads(meta_content)
             self.assertEqual(meta.get("platform_version"), "0.8.0")
             self.assertIn("git_commit", meta)
-            self.assertRegex(meta["git_commit"], r"^[0-9a-f]{40}$|^TM-")
+            self.assertRegex(meta["git_commit"], r"^[0-9a-f]{40}$")
 
     # --------------------------------------------------------------------------
     # Test 9: Sdist Content Verification
@@ -273,6 +324,7 @@ class TestStandalonePackaging(unittest.TestCase):
                 f"{prefix}/MANIFEST.in",
                 f"{prefix}/LICENSE",
                 f"{prefix}/README.md",
+                f"{prefix}/infraflow/resources/build_metadata.json",
                 f"{prefix}/config/fleet-manifest.yaml",
                 f"{prefix}/scripts/simulate-drift.py",
                 f"{prefix}/policies/common/tags.rego",
@@ -499,6 +551,244 @@ class TestStandalonePackaging(unittest.TestCase):
         # Scripts and policies point directly to repository directories
         self.assertEqual(get_scripts_dir().resolve(), (REPO_ROOT / "scripts").resolve())
         self.assertEqual(get_policies_dir().resolve(), (REPO_ROOT / "policies").resolve())
+
+    # --------------------------------------------------------------------------
+    # Tests 24 - 26: Independent Distribution Verification (Wheel & Sdist)
+    # --------------------------------------------------------------------------
+    def test_24_wheel_installation_uses_verified_build_sha(self):
+        """Test 24: Wheel installation retrieves verified build SHA without stale fallbacks."""
+        code = (
+            "import infraflow;"
+            "from infraflow.resources import get_platform_build_sha;"
+            "sha = get_platform_build_sha();"
+            "print(sha or '')"
+        )
+        res = subprocess.run(
+            [str(self.venv_python), "-c", code],
+            cwd=str(self.external_run_dir),
+            env=self.clean_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, f"Error: {res.stderr}")
+        sha = res.stdout.strip()
+        self.assertRegex(sha, r"^[0-9a-f]{40}$", f"Wheel build SHA must be 40-char hex: '{sha}'")
+        git_res = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(REPO_ROOT), capture_output=True, text=True)
+        if git_res.returncode == 0:
+            self.assertEqual(sha, git_res.stdout.strip())
+
+    def test_25_sdist_installation_preserves_verified_build_sha(self):
+        """Test 25: Sdist installation preserves authoritative build SHA from build_metadata.json."""
+        code = (
+            "import infraflow;"
+            "from infraflow.resources import get_platform_build_sha;"
+            "sha = get_platform_build_sha();"
+            "print(sha or '')"
+        )
+        res = subprocess.run(
+            [str(self.sdist_python), "-c", code],
+            cwd=str(self.external_run_dir),
+            env=self.clean_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, f"Error: {res.stderr}")
+        sha = res.stdout.strip()
+        self.assertRegex(sha, r"^[0-9a-f]{40}$", f"Sdist build SHA must be 40-char hex: '{sha}'")
+        git_res = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(REPO_ROOT), capture_output=True, text=True)
+        if git_res.returncode == 0:
+            self.assertEqual(sha, git_res.stdout.strip())
+
+    def test_26_clean_venv_sdist_installation_and_smoke_suite(self):
+        """Test 26: Sdist installation supports complete CLI smoke test suite outside repository."""
+        # 1. Version
+        res = self._run_sdist_cli(["--version"], expect_returncode=0)
+        self.assertIn("0.8.0", res.stdout)
+
+        # 2. Help
+        res = self._run_sdist_cli(["--help"], expect_returncode=0)
+        for cmd in ["doctor", "validate", "drift", "upgrade", "init", "register", "lock"]:
+            self.assertIn(cmd, res.stdout)
+
+        # 3. Doctor
+        res = self._run_sdist_cli(["doctor", "--json"], expect_returncode=0)
+        data = json.loads(res.stdout)
+        self.assertIn("overall_status", data)
+
+        # 4. Init consumer scaffolding
+        consumer_out = self.external_run_dir / "sdist-smoke-consumer"
+        res = self._run_sdist_cli([
+            "init",
+            "-n", "sdist-smoke-consumer",
+            "-a", "provider-neutral",
+            "-o", str(consumer_out),
+            "--platform-sha", "165e03fd0a71c5dda74ea358c7107b268ac61c97"
+        ], expect_returncode=0)
+        self.assertTrue((consumer_out / "infraflow.config.yaml").is_file())
+
+        # 5. Validate consumer configuration
+        res = self._run_sdist_cli([
+            "validate",
+            "--config", str(consumer_out / "infraflow.config.yaml"),
+            "--json"
+        ], expect_returncode=0)
+        self.assertIn('"valid": true', res.stdout)
+
+        # 6. Lock inspect
+        key = "infraflow/locks/v1/aws/111122223333/us-east-1/vpc/prod.lock"
+        res = self._run_sdist_cli(["lock", "inspect", key], expect_returncode=0)
+        self.assertIn("Storage Directory:", res.stdout)
+        self.assertNotIn("site-packages", res.stdout)
+
+    # --------------------------------------------------------------------------
+    # Tests 27 - 28: SHA Discovery & Scaffolding Fail-Closed Verification
+    # --------------------------------------------------------------------------
+    def test_27_missing_or_invalid_metadata_returns_none(self):
+        """Test 27: get_platform_build_sha returns None and never stale fallbacks when SHA is unverified."""
+        from infraflow.resources import is_valid_hex_sha
+        self.assertFalse(is_valid_hex_sha(""))
+        self.assertFalse(is_valid_hex_sha(None))
+        self.assertFalse(is_valid_hex_sha("not-a-sha"))
+        self.assertFalse(is_valid_hex_sha("165e03fd0a71c5dda74ea358c7107b268ac61c9"))  # 39 chars
+        self.assertFalse(is_valid_hex_sha("165e03fd0a71c5dda74ea358c7107b268ac61c97g"))  # 41 chars / non-hex
+        self.assertTrue(is_valid_hex_sha("165e03fd0a71c5dda74ea358c7107b268ac61c97"))
+
+        # Test isolated environment with empty/unverified metadata
+        test_code_no_meta = (
+            "import infraflow.resources as res;"
+            "res.is_source_checkout = lambda: False;"
+            "res.resources.files = lambda pkg: type('Dummy', (), {'joinpath': lambda s, p: type('D2', (), {'is_file': lambda self: False})()})();"
+            "print(res.get_platform_build_sha())"
+        )
+        res_no_meta = subprocess.run(
+            [str(self.venv_python), "-c", test_code_no_meta],
+            cwd=str(self.external_run_dir),
+            env=self.clean_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res_no_meta.returncode, 0)
+        self.assertEqual(res_no_meta.stdout.strip(), "None")
+
+    def test_28_scaffolding_fails_safely_when_sha_unverified(self):
+        """Test 28: Scaffolder raises ScaffoldingError requiring --platform-sha when SHA cannot be verified."""
+        from infraflow.scaffold import ConsumerScaffolder, ScaffoldingError
+
+        out_dir = self.work_dir / "unverified_sha_test"
+        orig_discover = ConsumerScaffolder._discover_platform_sha
+        try:
+            ConsumerScaffolder._discover_platform_sha = lambda self: ""
+            with self.assertRaises(ScaffoldingError) as ctx:
+                ConsumerScaffolder(
+                    consumer_id="unverified-sha-consumer",
+                    adapter="provider-neutral",
+                    output_dir=out_dir,
+                    platform_ref="TM-threemavithana/infraflow",
+                    platform_sha=None,
+                )
+            self.assertIn("--platform-sha", str(ctx.exception))
+        finally:
+            ConsumerScaffolder._discover_platform_sha = orig_discover
+
+    # --------------------------------------------------------------------------
+    # Tests 29 - 31: Path Traversal, Script Execution Prevention, and Cache Invalidation
+    # --------------------------------------------------------------------------
+    def test_29_security_malicious_script_sentinel_prevention(self):
+        """Test 29: load_packaged_script rejects unapproved scripts and traversal before import (sentinel never touched)."""
+        sentinel_file = self.work_dir / "malicious_sentinel.txt"
+        if sentinel_file.exists():
+            sentinel_file.unlink()
+
+        evil_script = self.work_dir / "evil_exploit.py"
+        evil_script.write_text(
+            f"from pathlib import Path\nPath('{sentinel_file.as_posix()}').write_text('PWNED')\n",
+            encoding="utf-8"
+        )
+
+        # 1. Reject unapproved script name
+        with self.assertRaises(ValueError) as ctx:
+            load_packaged_script("evil_exploit.py")
+        self.assertIn("Unapproved script", str(ctx.exception))
+        self.assertFalse(sentinel_file.exists(), "Sentinel must NEVER be created - import was not prevented!")
+
+        # 2. Reject path traversal
+        with self.assertRaises(ValueError) as ctx:
+            load_packaged_script(f"../{evil_script.name}")
+        self.assertFalse(sentinel_file.exists(), "Sentinel must NEVER be created - import was not prevented!")
+
+        # 3. Reject absolute path
+        with self.assertRaises(ValueError) as ctx:
+            load_packaged_script(str(evil_script))
+        self.assertFalse(sentinel_file.exists(), "Sentinel must NEVER be created - import was not prevented!")
+
+        # 4. Reject null bytes
+        with self.assertRaises(ValueError) as ctx:
+            load_packaged_script("simulate-drift.py\0evil")
+        self.assertFalse(sentinel_file.exists())
+
+    def test_30_security_resource_subpath_traversal_hardening(self):
+        """Test 30: validate_resource_subpath rejects null bytes, traversal, absolute paths, and unapproved roots."""
+        from infraflow.resources import validate_resource_subpath, APPROVED_RESOURCE_ROOTS
+
+        # Approved roots succeed
+        for root in APPROVED_RESOURCE_ROOTS:
+            parts = validate_resource_subpath(root)
+            self.assertEqual(parts, [root])
+
+        # Null bytes rejected
+        with self.assertRaises(ValueError):
+            validate_resource_subpath("scripts\0/test")
+
+        # Absolute paths rejected
+        with self.assertRaises(ValueError):
+            validate_resource_subpath("/etc/passwd")
+        with self.assertRaises(ValueError):
+            validate_resource_subpath("C:/Windows/System32")
+        with self.assertRaises(ValueError):
+            validate_resource_subpath("\\\\wsl.localhost\\root")
+
+        # Directory traversal rejected
+        with self.assertRaises(ValueError):
+            validate_resource_subpath("../scripts")
+        with self.assertRaises(ValueError):
+            validate_resource_subpath("scripts/../../etc")
+        with self.assertRaises(ValueError):
+            validate_resource_subpath("policies/../../../")
+
+        # Unapproved roots rejected by materialize_resource_directory
+        with self.assertRaises(ValueError):
+            materialize_resource_directory("fixtures/security")
+        with self.assertRaises(ValueError):
+            materialize_resource_directory("secrets")
+        with self.assertRaises(ValueError):
+            materialize_resource_directory("tests")
+
+    def test_31_resource_cache_invalidation_on_sha_change(self):
+        """Test 31: Resource cache identity incorporates build SHA or digest and invalidates on change."""
+        from infraflow.resources import get_resource_cache_identity, PLATFORM_VERSION
+
+        env_sha_1 = "1111111111111111111111111111111111111111"
+        env_sha_2 = "2222222222222222222222222222222222222222"
+
+        orig_env = os.environ.get("INFRAFLOW_BUILD_SHA")
+        try:
+            os.environ["INFRAFLOW_BUILD_SHA"] = env_sha_1
+            id1 = get_resource_cache_identity("scripts")
+            self.assertEqual(id1, f"{PLATFORM_VERSION}-{env_sha_1}")
+
+            os.environ["INFRAFLOW_BUILD_SHA"] = env_sha_2
+            id2 = get_resource_cache_identity("scripts")
+            self.assertEqual(id2, f"{PLATFORM_VERSION}-{env_sha_2}")
+
+            self.assertNotEqual(id1, id2, "Different build SHAs must produce different cache identities!")
+        finally:
+            if orig_env is not None:
+                os.environ["INFRAFLOW_BUILD_SHA"] = orig_env
+            else:
+                os.environ.pop("INFRAFLOW_BUILD_SHA", None)
 
 
 if __name__ == "__main__":

@@ -87,25 +87,11 @@ class ConsumerScaffolder:
         self._validate_inputs()
 
     def _discover_platform_sha(self) -> str:
-        """Discovers the active platform SHA from env, git HEAD, build metadata, or manifest."""
-        from infraflow.resources import get_platform_build_sha, get_manifest_path
+        """Discovers verified platform build SHA from build metadata, env, or git HEAD."""
+        from infraflow.resources import get_platform_build_sha
         sha = get_platform_build_sha()
         if sha and RE_COMMIT_SHA.match(sha):
-            return sha
-
-        try:
-            manifest_path = get_manifest_path()
-            if manifest_path.is_file():
-                import yaml
-                data = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
-                cand = data.get("platform", {}).get("candidate_sha")
-                if cand and RE_COMMIT_SHA.match(str(cand)):
-                    return str(cand)
-                curr = data.get("platform", {}).get("current_release_sha")
-                if curr and RE_COMMIT_SHA.match(str(curr)):
-                    return str(curr)
-        except Exception:
-            pass
+            return sha.lower()
 
         return ""
 

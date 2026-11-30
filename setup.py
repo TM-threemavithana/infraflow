@@ -9,24 +9,72 @@ standalone CLI functionality without source code duplication in git.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Optional
+
+# Support modern PEP 639 SPDX license string across older setuptools versions
+try:
+    import setuptools.config.pyprojecttoml as _pt
+    if hasattr(_pt, "load_file"):
+        _orig_load_file = _pt.load_file
+
+        def _patched_load_file(filepath):
+            data = _orig_load_file(filepath)
+            if isinstance(data, dict):
+                proj = data.get("project", {})
+                if isinstance(proj.get("license"), str):
+                    proj["license"] = {"text": proj["license"]}
+            return data
+
+        _pt.load_file = _patched_load_file
+except Exception:
+    pass
+
 from setuptools import setup
 from setuptools.command.build_py import build_py
 from setuptools.command.sdist import sdist
 
 REPO_ROOT = Path(__file__).resolve().parent
-KNOWN_BASE_SHA = "165e03fd0a71c5dda74ea358c7107b268ac61c97"
+RE_HEX_40 = re.compile(r"^[0-9a-f]{40}$")
 
 
-def get_platform_sha() -> str:
-    """Discovers current platform commit SHA from env, git, manifest, or known base."""
+def is_valid_hex_sha(sha: Optional[str]) -> bool:
+    """Validates that a string is a strict 40-character hexadecimal SHA."""
+    if not sha or not isinstance(sha, str):
+        return False
+    return bool(RE_HEX_40.match(sha.strip().lower()))
+
+
+def get_platform_sha() -> Optional[str]:
+    """
+    Discovers the verified platform commit SHA.
+    Precedence:
+    1. Pre-existing build_metadata.json (e.g. wheel built from sdist)
+    2. INFRAFLOW_BUILD_SHA or INFRAFLOW_PLATFORM_SHA environment variables
+    3. Active git repository HEAD
+    Returns None if no verified 40-character SHA is discoverable.
+    Never falls back to fleet manifest candidate_sha or a hardcoded stale SHA.
+    """
+    # 1. Existing build_metadata.json in source tree (preserved in sdist)
+    meta_path = REPO_ROOT / "infraflow" / "resources" / "build_metadata.json"
+    if meta_path.is_file():
+        try:
+            data = json.loads(meta_path.read_text(encoding="utf-8"))
+            candidate = data.get("platform_sha") or data.get("git_commit")
+            if is_valid_hex_sha(candidate):
+                return str(candidate).strip().lower()
+        except Exception:
+            pass
+
+    # 2. Explicit environment variables
     env_sha = os.environ.get("INFRAFLOW_BUILD_SHA") or os.environ.get("INFRAFLOW_PLATFORM_SHA")
-    if env_sha and len(env_sha.strip()) == 40:
+    if is_valid_hex_sha(env_sha):
         return env_sha.strip().lower()
 
-    # Try git rev-parse HEAD
+    # 3. Active git repository HEAD
     try:
         git_res = subprocess.run(
             ["git", "rev-parse", "HEAD"],
@@ -37,24 +85,12 @@ def get_platform_sha() -> str:
         )
         if git_res.returncode == 0:
             sha = git_res.stdout.strip().lower()
-            if len(sha) == 40:
+            if is_valid_hex_sha(sha):
                 return sha
     except Exception:
         pass
 
-    # Try fleet-manifest.yaml
-    manifest_path = REPO_ROOT / "config" / "fleet-manifest.yaml"
-    if manifest_path.is_file():
-        try:
-            import yaml
-            data = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
-            cand = data.get("platform", {}).get("candidate_sha")
-            if cand and len(str(cand).strip()) == 40:
-                return str(cand).strip().lower()
-        except Exception:
-            pass
-
-    return KNOWN_BASE_SHA
+    return None
 
 
 def copy_resource_tree(src: Path, dst: Path):
@@ -106,16 +142,39 @@ def sync_resources_into(target_resources_dir: Path):
             shutil.rmtree(pyc, ignore_errors=True)
 
 
+def ensure_build_metadata():
+    """Ensures build_metadata.json exists in package resources before building."""
+    res_pycache = REPO_ROOT / "infraflow" / "resources" / "__pycache__"
+    if res_pycache.exists():
+        shutil.rmtree(res_pycache, ignore_errors=True)
+
+    sha = get_platform_sha()
+    if sha:
+        res_dir = REPO_ROOT / "infraflow" / "resources"
+        res_dir.mkdir(parents=True, exist_ok=True)
+        meta_file = res_dir / "build_metadata.json"
+        if not meta_file.exists():
+            meta = {
+                "platform_version": "0.8.0",
+                "platform_sha": sha,
+                "git_commit": sha,
+                "canonical_ref": "TM-threemavithana/infraflow",
+            }
+            meta_file.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+
+
 class CustomBuildPy(build_py):
     def run(self):
+        ensure_build_metadata()
         super().run()
         build_resources = Path(self.build_lib) / "infraflow" / "resources"
         sync_resources_into(build_resources)
 
 
 class CustomSdist(sdist):
-    def make_distribution(self):
-        super().make_distribution()
+    def run(self):
+        ensure_build_metadata()
+        super().run()
 
 
 if __name__ == "__main__":
