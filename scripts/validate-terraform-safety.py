@@ -688,22 +688,13 @@ def check_credentials_isolation():
 
 def classify_module(
     module_dir: Path,
-    explicit_mode: Optional[str] = None,
     repo_root: Optional[Path] = None,
 ) -> Tuple[str, Optional[str]]:
     """
     Classify module path into ('cloud', provider_name) or ('cloud_free', None).
-    Uses strict repository-root-relative path matching.
+    Always enforces strict repository-root-relative path matching.
     Rejects arbitrary external directories even if their basename matches an approved name.
     """
-    if explicit_mode:
-        if explicit_mode == "cloud_free":
-            return ("cloud_free", None)
-        elif explicit_mode in APPROVED_CLOUD_MODULES.values():
-            return ("cloud", explicit_mode)
-        else:
-            raise SafetyViolation(f"Invalid explicit mode/provider '{explicit_mode}'")
-
     target_dir = module_dir.resolve()
     root_dir = (repo_root or REPO_ROOT).resolve()
 
@@ -1680,7 +1671,6 @@ def validate_cloud_free_module_files(module_dir: Path, repo_root: Path):
 
 def validate_module(
     module_path_str: str,
-    explicit_mode: Optional[str] = None,
     repo_root: Optional[Path] = None,
 ) -> List[str]:
     """Main validation orchestration for a module directory."""
@@ -1691,7 +1681,7 @@ def validate_module(
     if not module_dir.exists() or not module_dir.is_dir():
         raise SafetyViolation(f"Module directory does not exist: {module_path_str}")
 
-    classification, cloud_provider = classify_module(module_dir, explicit_mode, resolved_repo_root)
+    classification, cloud_provider = classify_module(module_dir, repo_root=resolved_repo_root)
 
     # 1. Discover all test files
     test_files = find_all_test_files(module_dir)
@@ -1719,15 +1709,11 @@ def validate_module(
 def main():
     parser = argparse.ArgumentParser(description="InfraFlow Terraform Pre-Flight Safety Validator")
     parser.add_argument("--module", required=True, help="Path to Terraform module root")
-    parser.add_argument("--mode", default=None, choices=["cloud_free", "aws", "azurerm", "google"],
-                        help="Optional explicit classification mode")
-    parser.add_argument("--repo-root", default=None, help="Optional repository root path override")
     args = parser.parse_args()
 
-    repo_root = Path(args.repo_root).resolve() if args.repo_root else None
-
     try:
-        validated_files = validate_module(args.module, explicit_mode=args.mode, repo_root=repo_root)
+        # CLI strictly binds to actual validator repository root; no external path override or mode override permitted
+        validated_files = validate_module(args.module, repo_root=REPO_ROOT)
         sys.exit(0)
     except SafetyViolation as e:
         print(f"::error::{e}", file=sys.stderr)

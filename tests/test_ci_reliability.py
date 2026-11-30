@@ -25,6 +25,7 @@ import json
 import shutil
 import tempfile
 import unittest
+import subprocess
 from pathlib import Path
 
 # Add project root to sys.path to import helpers
@@ -962,6 +963,57 @@ class TestTerraformSafetyValidator(unittest.TestCase):
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
             self._validate(m_dir)
         self.assertIn("outside the approved module boundary", str(ctx.exception))
+
+    def test_43_cli_mode_override_rejected(self):
+        """CLI must reject --mode flag to prevent callers from overriding safety classification."""
+        validator_script = REPO_ROOT / "scripts" / "validate-terraform-safety.py"
+        res = subprocess.run(
+            [sys.executable, str(validator_script), "--module", "examples/cloud-free-module", "--mode", "cloud_free"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("unrecognized arguments: --mode", res.stderr)
+
+    def test_44_cli_repo_root_override_rejected(self):
+        """CLI must reject --repo-root flag to prevent callers from redefining trusted root."""
+        validator_script = REPO_ROOT / "scripts" / "validate-terraform-safety.py"
+        res = subprocess.run(
+            [sys.executable, str(validator_script), "--module", "examples/cloud-free-module", "--repo-root", "/tmp"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("unrecognized arguments: --repo-root", res.stderr)
+
+    def test_45_cli_external_directory_cannot_bypass_validation(self):
+        """CLI must reject arbitrary external directories outside repository root even if valid."""
+        validator_script = REPO_ROOT / "scripts" / "validate-terraform-safety.py"
+        with tempfile.TemporaryDirectory() as external_tmp:
+            outside_dir = Path(external_tmp) / "examples" / "cloud-free-module"
+            outside_dir.mkdir(parents=True, exist_ok=True)
+            (outside_dir / "tests").mkdir(parents=True, exist_ok=True)
+            (outside_dir / "main.tf").write_text('resource "terraform_data" "d" {}\n')
+            (outside_dir / "tests" / "test.tftest.hcl").write_text('run "plan" { command = plan }\n')
+
+            res = subprocess.run(
+                [sys.executable, str(validator_script), "--module", str(outside_dir)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("is outside repository root", res.stderr)
+            self.assertIn("Arbitrary external directories are strictly rejected", res.stderr)
+
+    def test_46_direct_classification_rejects_external_directory_matching_basename(self):
+        """classify_module must fail closed on external directory even if basename matches approved module."""
+        with tempfile.TemporaryDirectory() as external_tmp:
+            outside_dir = Path(external_tmp) / "aws-reference-module"
+            outside_dir.mkdir(parents=True, exist_ok=True)
+            with self.assertRaises(tf_safety.SafetyViolation) as ctx:
+                tf_safety.classify_module(outside_dir, repo_root=REPO_ROOT)
+            self.assertIn("is outside repository root", str(ctx.exception))
+            self.assertIn("Arbitrary external directories are strictly rejected", str(ctx.exception))
 
 
 if __name__ == "__main__":
