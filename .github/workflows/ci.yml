@@ -87,6 +87,20 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: "Setup Local Test Fixture Paths"
+        run: |
+          set -euo pipefail
+          echo "::group::Configuring Local Fixture Paths for Integration Tests"
+          sudo mkdir -p /home/tharuka/projects
+          sudo cp -r "${GITHUB_WORKSPACE}/fixtures/consumers/networking" /home/tharuka/projects/infraflow-consumer-networking
+          sudo cp -r "${GITHUB_WORKSPACE}/fixtures/consumers/application" /home/tharuka/projects/infraflow-consumer-application
+          sudo cp -r "${GITHUB_WORKSPACE}/fixtures/consumers/data-platform" /home/tharuka/projects/infraflow-consumer-data-platform
+          sudo cp -r "${GITHUB_WORKSPACE}/fixtures/consumers/networking" /home/tharuka/projects/consumer-networking
+          sudo cp -r "${GITHUB_WORKSPACE}/fixtures/consumers/application" /home/tharuka/projects/consumer-application
+          sudo cp -r "${GITHUB_WORKSPACE}/fixtures/consumers/data-platform" /home/tharuka/projects/consumer-data-platform
+          sudo chown -R "$(id -u):$(id -g)" /home/tharuka/projects
+          echo "::endgroup::"
+
       - name: "Setup HashiCorp Terraform (${{ env.TERRAFORM_VERSION }})"
         uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
@@ -99,10 +113,10 @@ jobs:
           echo "::group::Downloading and verifying OPA v1.22.4"
           OPA_VER="1.22.4"
           OPA_SHA="b76461cf4db0f77946ef557d727a1da5d7a22ba930844678c9be0bebd2c9d0f6"
-          curl -sSfL -o opa "https://github.com/open-policy-agent/opa/releases/download/v${OPA_VER}/opa_linux_amd64"
-          echo "${OPA_SHA}  opa" | sha256sum -c -
+          curl -sSfL -o /tmp/opa "https://github.com/open-policy-agent/opa/releases/download/v${OPA_VER}/opa_linux_amd64"
+          echo "${OPA_SHA}  /tmp/opa" | sha256sum -c -
           mkdir -p "${RUNNER_TEMP}/bin"
-          mv opa "${RUNNER_TEMP}/bin/opa"
+          mv /tmp/opa "${RUNNER_TEMP}/bin/opa"
           chmod +x "${RUNNER_TEMP}/bin/opa"
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
           echo "::endgroup::"
@@ -113,11 +127,57 @@ jobs:
           echo "::group::Downloading and verifying Conftest v0.71.1"
           CONFTEST_VER="0.71.1"
           CONFTEST_SHA="c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985"
-          curl -sSfL -o conftest.tar.gz "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VER}/conftest_${CONFTEST_VER}_Linux_x86_64.tar.gz"
-          echo "${CONFTEST_SHA}  conftest.tar.gz" | sha256sum -c -
+          curl -sSfL -o /tmp/conftest.tar.gz "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VER}/conftest_${CONFTEST_VER}_Linux_x86_64.tar.gz"
+          echo "${CONFTEST_SHA}  /tmp/conftest.tar.gz" | sha256sum -c -
           mkdir -p "${RUNNER_TEMP}/bin"
-          tar -xzf conftest.tar.gz -C "${RUNNER_TEMP}/bin" conftest
+          tar -xzf /tmp/conftest.tar.gz -C "${RUNNER_TEMP}/bin" conftest
           chmod +x "${RUNNER_TEMP}/bin/conftest"
+          rm -f /tmp/conftest.tar.gz
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+          echo "::endgroup::"
+
+      - name: "Install & Verify TFLint Binary (SHA256 Verified)"
+        run: |
+          set -euo pipefail
+          echo "::group::Downloading and verifying TFLint v0.55.0"
+          TFLINT_VER="0.55.0"
+          TFLINT_SHA="a2baead74dfcbcb4fade8ba6e1a7dd29b090edec2b8c6594c1e047d6a6487363"
+          curl -sSfL -o /tmp/tflint.zip "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VER}/tflint_linux_amd64.zip"
+          echo "${TFLINT_SHA}  /tmp/tflint.zip" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          unzip -q -o /tmp/tflint.zip -d "${RUNNER_TEMP}/bin"
+          chmod +x "${RUNNER_TEMP}/bin/tflint"
+          rm -f /tmp/tflint.zip
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+          echo "::endgroup::"
+
+      - name: "Install & Verify Actionlint Binary (SHA256 Verified)"
+        run: |
+          set -euo pipefail
+          echo "::group::Downloading and verifying Actionlint v1.7.7"
+          ACTIONLINT_VER="1.7.7"
+          EXPECTED_SHA="023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757"
+          curl -sSfL -o /tmp/actionlint.tar.gz "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VER}/actionlint_${ACTIONLINT_VER}_linux_amd64.tar.gz"
+          echo "${EXPECTED_SHA}  /tmp/actionlint.tar.gz" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          tar -xzf /tmp/actionlint.tar.gz -C "${RUNNER_TEMP}/bin" actionlint
+          chmod +x "${RUNNER_TEMP}/bin/actionlint"
+          rm -f /tmp/actionlint.tar.gz
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+          echo "::endgroup::"
+
+      - name: "Install & Verify Zizmor Binary (SHA256 Verified)"
+        run: |
+          set -euo pipefail
+          echo "::group::Downloading and verifying Zizmor v1.32.0"
+          ZIZMOR_VER="1.32.0"
+          ZIZMOR_SHA="bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b"
+          curl -sSfL -o /tmp/zizmor.tar.gz "https://github.com/woodruffw/zizmor/releases/download/v${ZIZMOR_VER}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${ZIZMOR_SHA}  /tmp/zizmor.tar.gz" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          tar -xzf /tmp/zizmor.tar.gz -C "${RUNNER_TEMP}/bin" zizmor
+          chmod +x "${RUNNER_TEMP}/bin/zizmor"
+          rm -f /tmp/zizmor.tar.gz
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
           echo "::endgroup::"
 
