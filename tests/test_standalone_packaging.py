@@ -42,6 +42,7 @@ Covers 31 comprehensive packaging regression test cases:
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -175,6 +176,7 @@ class TestStandalonePackaging(unittest.TestCase):
             "INFRAFLOW_SCRIPTS_DIR",
             "INFRAFLOW_POLICIES_DIR",
             "INFRAFLOW_PLATFORM_SHA",
+            "INFRAFLOW_BUILD_SHA",
         ]:
             cls.clean_env.pop(var, None)
 
@@ -972,6 +974,254 @@ class TestStandalonePackaging(unittest.TestCase):
         with mock.patch("infraflow.resources.get_scripts_dir", return_value=temp_scripts):
             mod = load_packaged_script("emit-telemetry.py")
             self.assertEqual(getattr(mod, "TEST_VAR", None), "legit_loaded")
+
+    # --------------------------------------------------------------------------
+    # Tests 37 - 41: Wheel Standalone CLI Coverage Completion
+    # --------------------------------------------------------------------------
+    def test_37_wheel_cli_drift_safe_fixtures(self):
+        """Test 37: Wheel CLI executes infraflow drift outside repository using safe fixture inputs."""
+        exp_file = self.external_run_dir / "wheel_drift_expected.json"
+        obs_file = self.external_run_dir / "wheel_drift_observed.json"
+        snapshot = {
+            "schema_version": "1.0",
+            "provider": "aws",
+            "workspace": "dev",
+            "repository": "TM-threemavithana/infraflow",
+            "timestamp": "2026-11-30T12:00:00Z",
+            "commit_sha": "165e03fd0a71c5dda74ea358c7107b268ac61c97",
+            "resources": [
+                {
+                    "resource_id": "aws_s3_bucket.safe_test",
+                    "provider": "aws",
+                    "resource_type": "aws_s3_bucket",
+                    "attributes": {"bucket": "safe-test-bucket", "acl": "private"},
+                }
+            ],
+        }
+        exp_file.write_text(json.dumps(snapshot), encoding="utf-8")
+        obs_file.write_text(json.dumps(snapshot), encoding="utf-8")
+
+        res = self._run_cli(
+            ["drift", "-e", str(exp_file), "-o", str(obs_file), "--provider", "aws", "--json"],
+            expect_returncode=0,
+        )
+        data = json.loads(res.stdout)
+        self.assertIn("summary", data)
+        self.assertEqual(data["summary"]["verdict"], "NO_DRIFT")
+        self.assertEqual(data["summary"]["drifted_resources_count"], 0)
+
+    def test_38_wheel_cli_upgrade_plan_packaged_manifest(self):
+        """Test 38: Wheel CLI executes infraflow upgrade --plan using the packaged fleet manifest."""
+        res = self._run_cli(["upgrade", "--plan", "--json"], expect_returncode=0)
+        data = json.loads(res.stdout)
+        self.assertIn("candidate_sha", data)
+        self.assertIn("rollback_sha", data)
+        self.assertIn("staged_rollout", data)
+        self.assertIn("canary", data["staged_rollout"])
+        self.assertIn("progressive", data["staged_rollout"])
+
+    def test_39_wheel_cli_register_dry_run_packaged_manifest(self):
+        """Test 39: Wheel CLI executes infraflow register --dry-run with temporary consumer config and default manifest."""
+        temp_consumer_dir = self.external_run_dir / "wheel-temp-register"
+        if temp_consumer_dir.exists():
+            shutil.rmtree(temp_consumer_dir)
+
+        # Scaffold temporary consumer configuration
+        self._run_cli(
+            [
+                "init",
+                "-n", "wheel-temp-reg",
+                "-a", "provider-neutral",
+                "-o", str(temp_consumer_dir),
+                "--platform-sha", "165e03fd0a71c5dda74ea358c7107b268ac61c97",
+                "--json",
+            ],
+            expect_returncode=0,
+        )
+        cfg_file = temp_consumer_dir / "infraflow.config.yaml"
+        self.assertTrue(cfg_file.is_file())
+
+        res = self._run_cli(
+            ["register", "--config", str(cfg_file), "--dry-run", "--json"],
+            expect_returncode=0,
+        )
+        data = json.loads(res.stdout)
+        self.assertTrue(data.get("dry_run"))
+        self.assertEqual(data.get("consumer_id"), "wheel-temp-reg")
+        self.assertIn("fleet-manifest.yaml", data.get("manifest_path", ""))
+
+    def test_40_wheel_cli_init_automatic_sha_discovery(self):
+        """Test 40: Wheel CLI executes infraflow init without supplying --platform-sha, verifying automatic discovery."""
+        out_dir = self.external_run_dir / "wheel-auto-consumer"
+        if out_dir.exists():
+            shutil.rmtree(out_dir)
+
+        res = self._run_cli(
+            [
+                "init",
+                "-n", "wheel-auto-consumer",
+                "-a", "provider-neutral",
+                "-o", str(out_dir),
+                "--json",
+            ],
+            expect_returncode=0,
+        )
+        data = json.loads(res.stdout)
+        self.assertEqual(data.get("consumer_id"), "wheel-auto-consumer")
+        cfg_file = out_dir / "infraflow.config.yaml"
+        self.assertTrue(cfg_file.is_file())
+
+        cfg_content = cfg_file.read_text(encoding="utf-8")
+        match = re.search(r"sha:\s*['\"]?([0-9a-f]{40})['\"]?", cfg_content)
+        self.assertIsNotNone(match, f"Scaffolded configuration missing 40-character hex platform SHA:\n{cfg_content}")
+        discovered_sha = match.group(1)
+        self.assertNotIn("be51718f06a2662099500a710e93e6e8201b4f1c", cfg_content)
+
+        with zipfile.ZipFile(self.wheel_path, "r") as zf:
+            with zf.open("infraflow/resources/build_metadata.json") as mf:
+                meta_json = json.loads(mf.read().decode("utf-8"))
+                expected_sha = meta_json.get("platform_sha") or meta_json.get("git_commit")
+                self.assertEqual(discovered_sha, expected_sha)
+
+    def test_41_wheel_cli_default_manifest_resolution_without_path(self):
+        """Test 41: Wheel CLI resolves default packaged fleet manifest without an explicit manifest path."""
+        # 1. validate --manifest without path
+        res_val = self._run_cli(["validate", "-m", "--json"], expect_returncode=0)
+        data_val = json.loads(res_val.stdout)
+        self.assertTrue(data_val.get("valid"))
+        self.assertGreater(data_val.get("consumer_count", 0), 0)
+        self.assertIn("fleet-manifest.yaml", data_val.get("target", ""))
+
+        # 2. upgrade --plan without -m
+        res_up = self._run_cli(["upgrade", "--plan", "--json"], expect_returncode=0)
+        data_up = json.loads(res_up.stdout)
+        self.assertIn("candidate_sha", data_up)
+
+    # --------------------------------------------------------------------------
+    # Tests 42 - 46: Sdist Standalone CLI Coverage Completion
+    # --------------------------------------------------------------------------
+    def test_42_sdist_cli_drift_safe_fixtures(self):
+        """Test 42: Sdist CLI executes infraflow drift outside repository using safe fixture inputs."""
+        exp_file = self.external_run_dir / "sdist_drift_expected.json"
+        obs_file = self.external_run_dir / "sdist_drift_observed.json"
+        snapshot = {
+            "schema_version": "1.0",
+            "provider": "aws",
+            "workspace": "dev",
+            "repository": "TM-threemavithana/infraflow",
+            "timestamp": "2026-11-30T12:00:00Z",
+            "commit_sha": "165e03fd0a71c5dda74ea358c7107b268ac61c97",
+            "resources": [
+                {
+                    "resource_id": "aws_s3_bucket.safe_sdist_test",
+                    "provider": "aws",
+                    "resource_type": "aws_s3_bucket",
+                    "attributes": {"bucket": "safe-sdist-bucket", "acl": "private"},
+                }
+            ],
+        }
+        exp_file.write_text(json.dumps(snapshot), encoding="utf-8")
+        obs_file.write_text(json.dumps(snapshot), encoding="utf-8")
+
+        res = self._run_sdist_cli(
+            ["drift", "-e", str(exp_file), "-o", str(obs_file), "--provider", "aws", "--json"],
+            expect_returncode=0,
+        )
+        data = json.loads(res.stdout)
+        self.assertIn("summary", data)
+        self.assertEqual(data["summary"]["verdict"], "NO_DRIFT")
+        self.assertEqual(data["summary"]["drifted_resources_count"], 0)
+
+    def test_43_sdist_cli_upgrade_plan_packaged_manifest(self):
+        """Test 43: Sdist CLI executes infraflow upgrade --plan using the packaged fleet manifest."""
+        res = self._run_sdist_cli(["upgrade", "--plan", "--json"], expect_returncode=0)
+        data = json.loads(res.stdout)
+        self.assertIn("candidate_sha", data)
+        self.assertIn("rollback_sha", data)
+        self.assertIn("staged_rollout", data)
+        self.assertIn("canary", data["staged_rollout"])
+        self.assertIn("progressive", data["staged_rollout"])
+
+    def test_44_sdist_cli_register_dry_run_packaged_manifest(self):
+        """Test 44: Sdist CLI executes infraflow register --dry-run with temporary consumer config and default manifest."""
+        temp_consumer_dir = self.external_run_dir / "sdist-temp-register"
+        if temp_consumer_dir.exists():
+            shutil.rmtree(temp_consumer_dir)
+
+        # Scaffold temporary consumer configuration
+        self._run_sdist_cli(
+            [
+                "init",
+                "-n", "sdist-temp-reg",
+                "-a", "provider-neutral",
+                "-o", str(temp_consumer_dir),
+                "--platform-sha", "165e03fd0a71c5dda74ea358c7107b268ac61c97",
+                "--json",
+            ],
+            expect_returncode=0,
+        )
+        cfg_file = temp_consumer_dir / "infraflow.config.yaml"
+        self.assertTrue(cfg_file.is_file())
+
+        res = self._run_sdist_cli(
+            ["register", "--config", str(cfg_file), "--dry-run", "--json"],
+            expect_returncode=0,
+        )
+        data = json.loads(res.stdout)
+        self.assertTrue(data.get("dry_run"))
+        self.assertEqual(data.get("consumer_id"), "sdist-temp-reg")
+        self.assertIn("fleet-manifest.yaml", data.get("manifest_path", ""))
+
+    def test_45_sdist_cli_init_automatic_sha_discovery(self):
+        """Test 45: Sdist CLI executes infraflow init without supplying --platform-sha, verifying automatic discovery."""
+        out_dir = self.external_run_dir / "sdist-auto-consumer"
+        if out_dir.exists():
+            shutil.rmtree(out_dir)
+
+        res = self._run_sdist_cli(
+            [
+                "init",
+                "-n", "sdist-auto-consumer",
+                "-a", "provider-neutral",
+                "-o", str(out_dir),
+                "--json",
+            ],
+            expect_returncode=0,
+        )
+        data = json.loads(res.stdout)
+        self.assertEqual(data.get("consumer_id"), "sdist-auto-consumer")
+        cfg_file = out_dir / "infraflow.config.yaml"
+        self.assertTrue(cfg_file.is_file())
+
+        cfg_content = cfg_file.read_text(encoding="utf-8")
+        match = re.search(r"sha:\s*['\"]?([0-9a-f]{40})['\"]?", cfg_content)
+        self.assertIsNotNone(match, f"Scaffolded configuration missing 40-character hex platform SHA:\n{cfg_content}")
+        discovered_sha = match.group(1)
+        self.assertNotIn("be51718f06a2662099500a710e93e6e8201b4f1c", cfg_content)
+
+        import tarfile
+        with tarfile.open(self.sdist_path, "r:gz") as tf:
+            for member in tf.getmembers():
+                if member.name.endswith("build_metadata.json"):
+                    f = tf.extractfile(member)
+                    meta_json = json.loads(f.read().decode("utf-8"))
+                    expected_sha = meta_json.get("platform_sha") or meta_json.get("git_commit")
+                    self.assertEqual(discovered_sha, expected_sha)
+                    break
+
+    def test_46_sdist_cli_default_manifest_resolution_without_path(self):
+        """Test 46: Sdist CLI resolves default packaged fleet manifest without an explicit manifest path."""
+        # 1. validate --manifest without path
+        res_val = self._run_sdist_cli(["validate", "-m", "--json"], expect_returncode=0)
+        data_val = json.loads(res_val.stdout)
+        self.assertTrue(data_val.get("valid"))
+        self.assertGreater(data_val.get("consumer_count", 0), 0)
+        self.assertIn("fleet-manifest.yaml", data_val.get("target", ""))
+
+        # 2. upgrade --plan without -m
+        res_up = self._run_sdist_cli(["upgrade", "--plan", "--json"], expect_returncode=0)
+        data_up = json.loads(res_up.stdout)
+        self.assertIn("candidate_sha", data_up)
 
 
 if __name__ == "__main__":

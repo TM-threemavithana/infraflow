@@ -1203,8 +1203,16 @@ class CLIHandlers:
             return EXIT_OK if result.is_valid else EXIT_ERROR
 
         # 2. Fleet manifest validation
-        elif args.manifest:
-            manifest_path = PathValidator.validate_file(args.manifest)
+        elif args.manifest is not None:
+            if str(args.manifest) == "__DEFAULT__":
+                try:
+                    manifest_path = res_get_manifest_path()
+                except Exception:
+                    manifest_path = repo_root / "config" / "fleet-manifest.yaml"
+                    if not manifest_path.is_file() and (repo_root / "fleet-manifest.yaml").is_file():
+                        manifest_path = repo_root / "fleet-manifest.yaml"
+            else:
+                manifest_path = PathValidator.validate_file(args.manifest)
             plan_mod = load_script_module("plan_fleet_upgrade", "plan-fleet-upgrade.py")
             try:
                 manifest_data = plan_mod.load_manifest(manifest_path)
@@ -1450,7 +1458,7 @@ class CLIHandlers:
         plan_mod = load_script_module("plan_fleet_upgrade", "plan-fleet-upgrade.py")
 
         manifest_candidate = args.manifest
-        if not manifest_candidate:
+        if not manifest_candidate or str(manifest_candidate) == "__DEFAULT__":
             try:
                 manifest_candidate = res_get_manifest_path()
             except Exception:
@@ -1659,10 +1667,14 @@ class CLIHandlers:
                 print("✖ Missing consumer configuration. Specify --config /path/to/infraflow.config.yaml.", file=sys.stderr)
                 return EXIT_ERROR
 
+        manifest_arg = args.manifest
+        if manifest_arg and str(manifest_arg) == "__DEFAULT__":
+            manifest_arg = None
+
         try:
             registrar = ConsumerRegistrar(
                 config_path=config_path,
-                manifest_path=args.manifest,
+                manifest_path=manifest_arg,
                 stage=args.stage,
                 status=args.status,
                 max_allowed_deletions=args.max_allowed_deletions,
@@ -1862,7 +1874,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_val.add_argument("-c", "--config", type=Path, help="Path to consumer infraflow.config.yaml.")
     p_val.add_argument("-r", "--repo-dir", type=Path, help="Path to consumer repository directory.")
-    p_val.add_argument("-m", "--manifest", type=Path, help="Path to fleet-manifest.yaml.")
+    p_val.add_argument("-m", "--manifest", type=Path, nargs="?", const=Path("__DEFAULT__"), default=None, help="Path to fleet-manifest.yaml (default: auto-discovered packaged manifest).")
     p_val.add_argument("-p", "--policy-file", type=Path, help="Path to Rego policy file or policy directory.")
     p_val.add_argument("-i", "--input-file", type=Path, help="Path to input HCL, JSON, or YAML file to evaluate.")
     p_val.add_argument("-n", "--namespace", type=str, help="OPA policy namespace to evaluate against.")
@@ -1891,7 +1903,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Plan or orchestrate fleet upgrade campaigns and rollbacks.",
         parents=[common_parser],
     )
-    p_up.add_argument("-m", "--manifest", type=Path, help="Path to fleet-manifest.yaml.")
+    p_up.add_argument("-m", "--manifest", type=Path, nargs="?", const=Path("__DEFAULT__"), default=None, help="Path to fleet-manifest.yaml (default: auto-discovered packaged manifest).")
     p_up.add_argument("--fleet-root", type=Path, help="Path to fleet consumers directory.")
     p_up.add_argument("--platform-dir", type=Path, help="Path to platform repository directory.")
     p_up.add_argument("--candidate-sha", type=str, help="Candidate commit SHA for upgrade.")
@@ -1933,7 +1945,7 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[common_parser],
     )
     p_reg.add_argument("-c", "--config", type=Path, help="Path to consumer infraflow.config.yaml or consumer root directory.")
-    p_reg.add_argument("-m", "--manifest", type=Path, help="Path to central fleet-manifest.yaml (default: auto-discovered).")
+    p_reg.add_argument("-m", "--manifest", type=Path, nargs="?", const=Path("__DEFAULT__"), default=None, help="Path to central fleet-manifest.yaml (default: auto-discovered).")
     p_reg.add_argument("-r", "--repo", "--repository", dest="repository", type=str, help="Override repository identity in fleet manifest.")
     p_reg.add_argument("--stage", choices=["canary", "progressive"], default="progressive", help="Rollout upgrade stage (default: progressive).")
     p_reg.add_argument("--status", default="registered", help="Initial consumer lifecycle status (default: registered).")

@@ -404,7 +404,7 @@ jobs:
       - name: "Run Standalone Packaging Regression Test Suite"
         run: |
           set -euo pipefail
-          echo "::group::Running 36 packaging regression tests"
+          echo "::group::Running 46 packaging regression tests"
           python3 tests/test_standalone_packaging.py -v
           echo "::endgroup::"
 
