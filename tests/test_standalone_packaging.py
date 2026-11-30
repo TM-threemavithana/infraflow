@@ -790,6 +790,189 @@ class TestStandalonePackaging(unittest.TestCase):
             else:
                 os.environ.pop("INFRAFLOW_BUILD_SHA", None)
 
+    # --------------------------------------------------------------------------
+    # Tests 32 - 36: Provenance Precedence, Stale Metadata Refresh, and Symlinks
+    # --------------------------------------------------------------------------
+    def test_32_build_sha_precedence_git_head_over_stale_metadata(self):
+        """Test 32: In a source checkout, Git HEAD takes precedence over stale build_metadata.json."""
+        import setup as setup_mod
+        from infraflow.resources import get_platform_build_sha
+
+        # Verify current git HEAD exists
+        git_res = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(REPO_ROOT), capture_output=True, text=True)
+        if git_res.returncode != 0:
+            self.skipTest("Not in a git repository")
+        actual_head = git_res.stdout.strip().lower()
+
+        # Write a stale SHA into build_metadata.json
+        meta_file = REPO_ROOT / "infraflow" / "resources" / "build_metadata.json"
+        stale_sha = "0000000000000000000000000000000000000000"
+        meta_backup = meta_file.read_text(encoding="utf-8") if meta_file.exists() else None
+
+        # Clean environment overrides
+        orig_env = os.environ.pop("INFRAFLOW_BUILD_SHA", None)
+        orig_plat = os.environ.pop("INFRAFLOW_PLATFORM_SHA", None)
+        try:
+            meta_file.parent.mkdir(parents=True, exist_ok=True)
+            meta_file.write_text(json.dumps({"platform_sha": stale_sha, "git_commit": stale_sha}), encoding="utf-8")
+
+            # 1. setup.py get_platform_sha() must return actual_head, NOT stale_sha
+            discovered_setup_sha = setup_mod.get_platform_sha()
+            self.assertEqual(discovered_setup_sha, actual_head, "setup.py must prefer Git HEAD over stale metadata!")
+
+            # 2. runtime get_platform_build_sha() must return actual_head, NOT stale_sha
+            discovered_runtime_sha = get_platform_build_sha()
+            self.assertEqual(discovered_runtime_sha, actual_head, "runtime must prefer Git HEAD over stale metadata!")
+
+            # 3. ensure_build_metadata() must refresh the file with actual_head
+            setup_mod.ensure_build_metadata()
+            refreshed_data = json.loads(meta_file.read_text(encoding="utf-8"))
+            self.assertEqual(refreshed_data.get("platform_sha"), actual_head)
+        finally:
+            if orig_env is not None:
+                os.environ["INFRAFLOW_BUILD_SHA"] = orig_env
+            if orig_plat is not None:
+                os.environ["INFRAFLOW_PLATFORM_SHA"] = orig_plat
+            if meta_backup is not None:
+                meta_file.write_text(meta_backup, encoding="utf-8")
+            elif meta_file.exists():
+                meta_file.unlink()
+
+    def test_33_sdist_build_without_git_preserves_embedded_sha(self):
+        """Test 33: Sdist build without Git history preserves its verified embedded SHA."""
+        import setup as setup_mod
+        from infraflow.resources import get_platform_build_sha
+        import unittest.mock as mock
+
+        embedded_sha = "3333333333333333333333333333333333333333"
+
+        # Mock git failure in setup.py to simulate sdist unpacking without .git
+        with mock.patch("subprocess.run") as mock_sub:
+            mock_sub.return_value = subprocess.CompletedProcess(args=[], returncode=128, stdout="", stderr="fatal: not a git repo")
+            meta_file = REPO_ROOT / "infraflow" / "resources" / "build_metadata.json"
+            meta_backup = meta_file.read_text(encoding="utf-8") if meta_file.exists() else None
+            try:
+                meta_file.parent.mkdir(parents=True, exist_ok=True)
+                meta_file.write_text(json.dumps({"platform_sha": embedded_sha, "git_commit": embedded_sha}), encoding="utf-8")
+
+                # setup.py must read and preserve embedded SHA when git is absent
+                discovered = setup_mod.get_platform_sha()
+                self.assertEqual(discovered, embedded_sha)
+            finally:
+                if meta_backup is not None:
+                    meta_file.write_text(meta_backup, encoding="utf-8")
+                elif meta_file.exists():
+                    meta_file.unlink()
+
+        # Also verify runtime when is_source_checkout is False
+        with mock.patch("infraflow.resources.is_source_checkout", return_value=False):
+            with mock.patch("importlib.resources.files") as mock_files:
+                mock_trav = mock.MagicMock()
+                mock_trav.is_file.return_value = True
+                mock_trav.read_text.return_value = json.dumps({"platform_sha": embedded_sha})
+                mock_files.return_value.joinpath.return_value = mock_trav
+
+                res_sha = get_platform_build_sha()
+                self.assertEqual(res_sha, embedded_sha)
+
+    def test_34_missing_or_invalid_sha_metadata_fails_closed(self):
+        """Test 34: Missing, non-hex, or malformed metadata fails closed without fallback constants."""
+        from infraflow.resources import get_platform_build_sha, is_valid_hex_sha
+        import unittest.mock as mock
+
+        # Invalid formats
+        for bad in ["not-a-sha", "12345", "candidate_sha_placeholder", "G" * 40, "", None, 12345]:
+            self.assertFalse(is_valid_hex_sha(bad), f"'{bad}' should not be valid hex SHA")
+
+        # When git fails and metadata is invalid or missing, discovery returns None
+        with mock.patch("subprocess.run") as mock_sub:
+            mock_sub.return_value = subprocess.CompletedProcess(args=[], returncode=128, stdout="", stderr="fatal")
+            with mock.patch("infraflow.resources.is_source_checkout", return_value=False):
+                with mock.patch("importlib.resources.files") as mock_files:
+                    mock_trav = mock.MagicMock()
+                    mock_trav.is_file.return_value = True
+                    mock_trav.read_text.return_value = json.dumps({"platform_sha": "invalid-sha-xyz"})
+                    mock_files.return_value.joinpath.return_value = mock_trav
+
+                    # Must return None
+                    self.assertIsNone(get_platform_build_sha())
+
+    def test_35_rebuilding_after_commit_change_refreshes_metadata(self):
+        """Test 35: Rebuilding with a new commit SHA refreshes build_metadata.json and does not reuse previous SHA."""
+        import setup as setup_mod
+
+        sha_v1 = "1111111111111111111111111111111111111111"
+        sha_v2 = "2222222222222222222222222222222222222222"
+
+        meta_file = REPO_ROOT / "infraflow" / "resources" / "build_metadata.json"
+        meta_backup = meta_file.read_text(encoding="utf-8") if meta_file.exists() else None
+
+        orig_env = os.environ.get("INFRAFLOW_BUILD_SHA")
+        try:
+            # 1. Build 1 writes sha_v1
+            os.environ["INFRAFLOW_BUILD_SHA"] = sha_v1
+            setup_mod.ensure_build_metadata()
+            data_v1 = json.loads(meta_file.read_text(encoding="utf-8"))
+            self.assertEqual(data_v1.get("platform_sha"), sha_v1)
+
+            # 2. Build 2 with sha_v2 must refresh and overwrite sha_v1
+            os.environ["INFRAFLOW_BUILD_SHA"] = sha_v2
+            setup_mod.ensure_build_metadata()
+            data_v2 = json.loads(meta_file.read_text(encoding="utf-8"))
+            self.assertEqual(data_v2.get("platform_sha"), sha_v2)
+            self.assertNotEqual(data_v1.get("platform_sha"), data_v2.get("platform_sha"))
+        finally:
+            if orig_env is not None:
+                os.environ["INFRAFLOW_BUILD_SHA"] = orig_env
+            else:
+                os.environ.pop("INFRAFLOW_BUILD_SHA", None)
+            if meta_backup is not None:
+                meta_file.write_text(meta_backup, encoding="utf-8")
+            elif meta_file.exists():
+                meta_file.unlink()
+
+    def test_36_security_script_symlink_inside_scripts_dir_rejected(self):
+        """Test 36: load_packaged_script rejects an approved script name that is a symlink to an unapproved file inside scripts dir."""
+        from infraflow.resources import load_packaged_script
+        import unittest.mock as mock
+
+        temp_scripts = self.work_dir / "temp_symlink_scripts"
+        temp_scripts.mkdir(parents=True, exist_ok=True)
+
+        # Create an unapproved payload script inside the scripts dir
+        sentinel_file = self.work_dir / "symlink_sentinel.txt"
+        if sentinel_file.exists():
+            sentinel_file.unlink()
+
+        unapproved_target = temp_scripts / "unapproved_internal_target.py"
+        unapproved_target.write_text(
+            f"from pathlib import Path\nPath('{sentinel_file.as_posix()}').write_text('PWNED')\n",
+            encoding="utf-8"
+        )
+
+        # Create a symlink with an APPROVED script name pointing to the unapproved script
+        approved_symlink = temp_scripts / "scan-secrets.py"
+        try:
+            approved_symlink.symlink_to(unapproved_target)
+        except OSError:
+            self.skipTest("Symlinks not supported in this test environment")
+
+        # Mock get_scripts_dir to return temp_scripts
+        with mock.patch("infraflow.resources.get_scripts_dir", return_value=temp_scripts):
+            with self.assertRaises(PermissionError) as ctx:
+                load_packaged_script("scan-secrets.py")
+            self.assertIn("Symlinks are prohibited", str(ctx.exception))
+
+        # Ensure sentinel was never touched (script was rejected before import)
+        self.assertFalse(sentinel_file.exists(), "Sentinel must NEVER be created - symlinked script executed!")
+
+        # Verify that a legitimate regular approved script loads properly
+        legit_script = temp_scripts / "emit-telemetry.py"
+        legit_script.write_text("TEST_VAR = 'legit_loaded'\n", encoding="utf-8")
+        with mock.patch("infraflow.resources.get_scripts_dir", return_value=temp_scripts):
+            mod = load_packaged_script("emit-telemetry.py")
+            self.assertEqual(getattr(mod, "TEST_VAR", None), "legit_loaded")
+
 
 if __name__ == "__main__":
     unittest.main()

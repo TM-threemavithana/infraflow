@@ -14,11 +14,6 @@ on:
   pull_request:
     branches:
       - main
-    paths:
-      - ".github/workflows/fleet-observability.yml"
-      - "scripts/**"
-      - "config/fleet-manifest.yaml"
-      - "fixtures/drift/**"
 
 permissions:
   contents: read

@@ -286,9 +286,13 @@ def _copy_traversable_tree(trav_node: Any, dest_dir: Path) -> None:
 
 def get_platform_build_sha() -> Optional[str]:
     """
-    Discovers the verified 40-character commit SHA from environment, packaged
-    build metadata, or git repository HEAD.
-    Returns None if no verified 40-character SHA is discoverable.
+    Discovers the verified 40-character commit SHA from environment, active git
+    repository HEAD, or packaged build metadata.
+    Precedence:
+    1. Explicit valid INFRAFLOW_BUILD_SHA or INFRAFLOW_PLATFORM_SHA environment variables.
+    2. Current Git HEAD when running in an actual source checkout.
+    3. Existing verified build_metadata.json when running from packaged distribution without Git.
+    4. None if no verified SHA exists.
     Never returns an unverified candidate SHA or hardcoded fallback.
     """
     # 1. Explicit environment variable override
@@ -296,18 +300,7 @@ def get_platform_build_sha() -> Optional[str]:
     if is_valid_hex_sha(env_sha):
         return env_sha.strip().lower()
 
-    # 2. Read packaged build metadata
-    try:
-        meta_trav = resources.files("infraflow.resources").joinpath("build_metadata.json")
-        if meta_trav.is_file():
-            meta = json.loads(meta_trav.read_text(encoding="utf-8"))
-            sha = meta.get("platform_sha") or meta.get("git_commit")
-            if is_valid_hex_sha(sha):
-                return sha.strip().lower()
-    except Exception:
-        pass
-
-    # 3. Git commit if running in source checkout
+    # 2. Git commit if running in source checkout
     if is_source_checkout():
         source_root = get_source_repo_root()
         if source_root is not None:
@@ -325,6 +318,17 @@ def get_platform_build_sha() -> Optional[str]:
                         return sha
             except Exception:
                 pass
+
+    # 3. Read packaged build metadata (e.g. installed wheel or sdist)
+    try:
+        meta_trav = resources.files("infraflow.resources").joinpath("build_metadata.json")
+        if meta_trav.is_file():
+            meta = json.loads(meta_trav.read_text(encoding="utf-8"))
+            sha = meta.get("platform_sha") or meta.get("git_commit")
+            if is_valid_hex_sha(sha):
+                return sha.strip().lower()
+    except Exception:
+        pass
 
     return None
 
@@ -521,8 +525,14 @@ def load_packaged_script(script_name: str, module_name: Optional[str] = None):
         )
 
     scripts_dir = get_scripts_dir()
-    script_path = (scripts_dir / script_name).resolve()
+    candidate_path = scripts_dir / script_name
+
+    # Check candidate path for symlink status before resolving
+    if candidate_path.is_symlink():
+        raise PermissionError(f"Symlinks are prohibited for platform scripts: {candidate_path}")
+
     real_scripts_dir = scripts_dir.resolve()
+    script_path = candidate_path.resolve()
 
     if not script_path.is_relative_to(real_scripts_dir):
         raise PermissionError(f"Script path escaped approved scripts directory: {script_path}")
