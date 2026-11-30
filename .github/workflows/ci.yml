@@ -72,10 +72,6 @@ jobs:
       contents: read
     env:
       TERRAFORM_VERSION: "1.6.6"
-      OPA_VERSION: "0.68.0"
-      OPA_SHA256: "7ff04f141bf16a575b637bcae2dbef7f017e8c39e0839e4e605eb8c919d7d45f"
-      CONFTEST_VERSION: "0.56.0"
-      CONFTEST_SHA256: "47230aa7cb6372134bcbb1c58fe97380cfd69ca44ba95594b2eb6ca6b1580aa5"
     strategy:
       fail-fast: false
       matrix:
@@ -97,22 +93,32 @@ jobs:
           terraform_version: ${{ env.TERRAFORM_VERSION }}
           terraform_wrapper: false
 
-      - name: "Install OPA & Conftest"
+      - name: "Install & Verify OPA Binary (SHA256 Verified)"
         run: |
           set -euo pipefail
-          echo "::group::Installing OPA binary (${OPA_VERSION})"
-          curl -sSfL "https://openpolicyagent.org/downloads/v${OPA_VERSION}/opa_linux_amd64_static" -o /usr/local/bin/opa
-          echo "${OPA_SHA256}  /usr/local/bin/opa" | sha256sum -c -
-          chmod +x /usr/local/bin/opa
+          echo "::group::Downloading and verifying OPA v1.22.4"
+          OPA_VER="1.22.4"
+          OPA_SHA="b76461cf4db0f77946ef557d727a1da5d7a22ba930844678c9be0bebd2c9d0f6"
+          curl -sSfL -o opa "https://github.com/open-policy-agent/opa/releases/download/v${OPA_VER}/opa_linux_amd64"
+          echo "${OPA_SHA}  opa" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          mv opa "${RUNNER_TEMP}/bin/opa"
+          chmod +x "${RUNNER_TEMP}/bin/opa"
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
           echo "::endgroup::"
 
-          echo "::group::Installing Conftest binary (${CONFTEST_VERSION})"
-          curl -sSfL "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}/conftest_${CONFTEST_VERSION}_Linux_x86_64.tar.gz" -o /tmp/conftest.tar.gz
-          echo "${CONFTEST_SHA256}  /tmp/conftest.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/conftest.tar.gz -C /tmp
-          mv /tmp/conftest /usr/local/bin/conftest
-          chmod +x /usr/local/bin/conftest
-          rm -f /tmp/conftest.tar.gz
+      - name: "Install & Verify Conftest Binary (SHA256 Verified)"
+        run: |
+          set -euo pipefail
+          echo "::group::Downloading and verifying Conftest v0.71.1"
+          CONFTEST_VER="0.71.1"
+          CONFTEST_SHA="c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985"
+          curl -sSfL -o conftest.tar.gz "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VER}/conftest_${CONFTEST_VER}_Linux_x86_64.tar.gz"
+          echo "${CONFTEST_SHA}  conftest.tar.gz" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          tar -xzf conftest.tar.gz -C "${RUNNER_TEMP}/bin" conftest
+          chmod +x "${RUNNER_TEMP}/bin/conftest"
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
           echo "::endgroup::"
 
       - name: "Install Dependencies"
