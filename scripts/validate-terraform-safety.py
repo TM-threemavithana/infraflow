@@ -55,6 +55,20 @@ APPROVED_LOCAL_PROVIDER_SOURCES = {
     "hashicorp/template",
 }
 
+# Canonical approved cloud provider source addresses mapped by cloud provider identifier
+APPROVED_CLOUD_PROVIDER_SOURCES = {
+    "aws": {"hashicorp/aws"},
+    "azurerm": {"hashicorp/azurerm"},
+    "google": {"hashicorp/google", "hashicorp/google-beta"},
+}
+
+# Canonical approved cloud provider names mapped by cloud provider identifier
+APPROVED_CLOUD_PROVIDERS = {
+    "aws": {"aws"},
+    "azurerm": {"azurerm"},
+    "google": {"google", "google-beta"},
+}
+
 # Permitted local resource prefixes for cloud-free modules
 ALLOWED_LOCAL_RESOURCE_PREFIXES = {
     "terraform_data",
@@ -849,6 +863,15 @@ def validate_test_file(
                         f"Security Violation in '{rel_path}': run \"{run_name}\" targets module outside "
                         f"repository boundary: \"{source_str}\"."
                     )
+                try:
+                    target_path.relative_to(module_dir.resolve())
+                except ValueError:
+                    raise SafetyViolation(
+                        f"Security Violation in '{rel_path}': run \"{run_name}\" targets module outside "
+                        f"the approved module boundary: \"{source_str}\"."
+                    )
+                # Recursively validate target local module under the cloud safety policy
+                validate_cloud_module_files(target_path, cloud_provider, repo_root)
 
     # 4. Cloud-free module specific validations
     else:
@@ -904,34 +927,409 @@ def validate_test_file(
                         f"Cloud-Free Violation in '{rel_path}': run \"{run_name}\" targets module outside "
                         f"repository boundary: \"{source_str}\"."
                     )
+                try:
+                    target_path.relative_to(module_dir.resolve())
+                except ValueError:
+                    raise SafetyViolation(
+                        f"Cloud-Free Violation in '{rel_path}': run \"{run_name}\" targets module outside "
+                        f"the approved module boundary: \"{source_str}\"."
+                    )
                 # Recursively validate target local module as cloud-free
                 validate_cloud_free_module_files(target_path, repo_root)
 
-def validate_cloud_module_files(module_dir: Path):
+def inspect_cloud_tf_hcl_file(tf_file: Path, module_dir: Path, cloud_provider: str) -> List[str]:
     """
-    Validate root-level configuration files in cloud reference modules.
-    Ensures root module does not declare unapproved provider aliases.
+    Parse and validate a .tf HCL configuration file for cloud module safety.
+    Enforces canonical cloud provider source addresses, provider alias prohibition,
+    external data source rejection, resource containment, provisioner prevention,
+    and local module source verification.
     """
-    tf_files = list(module_dir.glob("*.tf"))
-    for tf_file in tf_files:
-        try:
-            content = tf_file.read_text(encoding="utf-8")
-        except Exception as e:
-            raise SafetyViolation(f"Could not read configuration file '{tf_file.name}': {e}")
+    rel_path = tf_file.relative_to(module_dir)
+    try:
+        content = tf_file.read_text(encoding="utf-8")
+    except Exception as e:
+        raise SafetyViolation(f"Could not read configuration file '{rel_path}': {e}")
 
-        tokens = tokenize_hcl(content)
-        parser = HclParser(tokens)
-        items = parser.parse()
+    tokens = tokenize_hcl(content)
+    parser = HclParser(tokens)
+    items = parser.parse()
 
-        for item in items:
-            if isinstance(item, HclBlock) and item.block_type == "provider":
-                attrs = item.get_attributes()
-                if "alias" in attrs:
-                    alias_val = attrs["alias"]
+    canonical_cloud = APPROVED_CLOUD_PROVIDERS.get(cloud_provider, set())
+    allowed_providers = canonical_cloud | APPROVED_LOCAL_PROVIDERS
+    canonical_sources = APPROVED_CLOUD_PROVIDER_SOURCES.get(cloud_provider, set())
+    allowed_sources = canonical_sources | APPROVED_LOCAL_PROVIDER_SOURCES
+
+    discovered_local_modules = []
+
+    for item in items:
+        if not isinstance(item, HclBlock):
+            continue
+
+        # 1. Resource declarations: resource "<type>" "<name>"
+        if item.block_type == "resource":
+            if not item.labels:
+                raise SafetyViolation(f"Malformed resource declaration in '{rel_path}' at line {item.line}")
+            rtype = item.labels[0].lower()
+            rname = item.labels[1] if len(item.labels) > 1 else "unnamed"
+
+            # Check resource type: must match cloud provider or allowed local prefix
+            is_cloud_res = False
+            if cloud_provider == "google":
+                is_cloud_res = rtype.startswith("google_") or rtype.startswith("google-beta_")
+            elif cloud_provider == "azurerm":
+                is_cloud_res = rtype.startswith("azurerm_") or rtype.startswith("azuread_")
+            elif cloud_provider == "aws":
+                is_cloud_res = rtype.startswith("aws_")
+
+            is_local = any(rtype == prefix or rtype.startswith(prefix) for prefix in ALLOWED_LOCAL_RESOURCE_PREFIXES)
+            if not (is_cloud_res or is_local):
+                raise SafetyViolation(
+                    f"Cloud Module Violation in '{rel_path}': declares unapproved resource type \"{rtype}\". "
+                    f"Reference modules are restricted to {cloud_provider} and approved local resources."
+                )
+
+            # Prevent provisioner execution
+            for nested in item.body:
+                if isinstance(nested, HclBlock) and nested.block_type == "provisioner":
+                    prov_type = nested.labels[0] if nested.labels else "unknown"
                     raise SafetyViolation(
-                        f"Security Violation in '{tf_file.name}': declares unapproved provider alias \"{alias_val}\". "
+                        f"Provisioner Security Violation in '{rel_path}': resource \"{rtype}.{rname}\" defines "
+                        f"provisioner \"{prov_type}\". "
+                        "Provisioners (local-exec, remote-exec, file) are strictly forbidden in CI reference modules."
+                    )
+
+        # 2. Data source declarations: data "<type>" "<name>"
+        elif item.block_type == "data":
+            if not item.labels:
+                raise SafetyViolation(f"Malformed data source declaration in '{rel_path}' at line {item.line}")
+            dtype = item.labels[0].lower()
+
+            # Reject external data source
+            if dtype == "external" or dtype.startswith("external_"):
+                raise SafetyViolation(
+                    f"External Data Source Violation in '{rel_path}': declares forbidden data source \"{dtype}\". "
+                    "data \"external\" allows arbitrary local process execution and is strictly prohibited in CI modules."
+                )
+
+            is_cloud_data = False
+            if cloud_provider == "google":
+                is_cloud_data = dtype.startswith("google_") or dtype.startswith("google-beta_")
+            elif cloud_provider == "azurerm":
+                is_cloud_data = dtype.startswith("azurerm_") or dtype.startswith("azuread_")
+            elif cloud_provider == "aws":
+                is_cloud_data = dtype.startswith("aws_")
+
+            is_allowed_local = any(dtype.startswith(prefix) for prefix in ALLOWED_LOCAL_DATA_PREFIXES)
+            if not (is_cloud_data or is_allowed_local):
+                raise SafetyViolation(
+                    f"Cloud Module Violation in '{rel_path}': declares unapproved data source \"{dtype}\". "
+                    f"Reference modules are restricted to {cloud_provider} and approved local data sources."
+                )
+
+        # 3. Provider blocks: provider "<name>" { ... }
+        elif item.block_type == "provider":
+            prov_name = item.labels[0].lower() if item.labels else "unknown"
+            if prov_name not in allowed_providers:
+                raise SafetyViolation(
+                    f"Cloud Module Violation in '{rel_path}': declares unapproved provider \"{prov_name}\". "
+                    f"Permitted providers for {cloud_provider} module: {sorted(allowed_providers)}."
+                )
+            attrs = item.get_attributes()
+            if "alias" in attrs:
+                alias_val = attrs["alias"]
+                raise SafetyViolation(
+                    f"Security Violation in '{rel_path}': declares unapproved provider alias \"{alias_val}\". "
+                    "Real provider aliases in cloud reference modules are strictly prohibited to prevent mock bypass."
+                )
+
+        # 4. Terraform block: required_providers
+        elif item.block_type == "terraform":
+            for sub in item.get_blocks("required_providers"):
+                for attr in sub.body:
+                    if isinstance(attr, HclAttribute):
+                        prov_key = attr.name.lower()
+                        if isinstance(attr.value, list):
+                            for sub_item in attr.value:
+                                if isinstance(sub_item, HclAttribute) and sub_item.name == "source":
+                                    source_val = str(sub_item.value).lower().strip('"')
+                                    if "external" in source_val:
+                                        raise SafetyViolation(
+                                            f"External Provider Violation in '{rel_path}': requires forbidden provider source \"{sub_item.value}\". "
+                                            "hashicorp/external is strictly prohibited in CI modules."
+                                        )
+                                    if source_val not in allowed_sources:
+                                        raise SafetyViolation(
+                                            f"Cloud Module Violation in '{rel_path}': requires unapproved provider source \"{sub_item.value}\". "
+                                            f"Permitted provider sources for {cloud_provider} module: {sorted(allowed_sources)}."
+                                        )
+                        if prov_key not in allowed_providers:
+                            raise SafetyViolation(
+                                f"Cloud Module Violation in '{rel_path}': declares unapproved provider \"{prov_key}\" in required_providers. "
+                                f"Permitted providers: {sorted(allowed_providers)}."
+                            )
+                    elif isinstance(attr, HclBlock):
+                        prov_key = attr.block_type.lower()
+                        attrs = attr.get_attributes()
+                        if "source" in attrs:
+                            source_val = str(attrs["source"]).lower().strip('"')
+                            if "external" in source_val:
+                                raise SafetyViolation(
+                                    f"External Provider Violation in '{rel_path}': requires forbidden provider source \"{attrs['source']}\". "
+                                    "hashicorp/external is strictly prohibited in CI modules."
+                                )
+                            if source_val not in allowed_sources:
+                                raise SafetyViolation(
+                                    f"Cloud Module Violation in '{rel_path}': requires unapproved provider source \"{attrs['source']}\". "
+                                    f"Permitted provider sources for {cloud_provider} module: {sorted(allowed_sources)}."
+                                )
+                        if prov_key not in allowed_providers:
+                            raise SafetyViolation(
+                                f"Cloud Module Violation in '{rel_path}': declares unapproved provider \"{prov_key}\" in required_providers. "
+                                f"Permitted providers: {sorted(allowed_providers)}."
+                            )
+
+        # 5. Module blocks: module "<name>" { source = "..." }
+        elif item.block_type == "module":
+            mod_name = item.labels[0] if item.labels else "unnamed_module"
+            attrs = item.get_attributes()
+            source = attrs.get("source")
+            if source is None:
+                raise SafetyViolation(
+                    f"Cloud Module Violation in '{rel_path}': module \"{mod_name}\" omits required 'source' attribute."
+                )
+            source_str = str(source).strip()
+            if not (source_str.startswith("./") or source_str.startswith("../")):
+                raise SafetyViolation(
+                    f"Cloud Module Violation in '{rel_path}': unapproved external module source \"{source_str}\". "
+                    "Reference modules may only reference local verified modules."
+                )
+            discovered_local_modules.append(source_str)
+
+    return discovered_local_modules
+
+def inspect_cloud_tf_json_file(json_file: Path, module_dir: Path, cloud_provider: str) -> List[str]:
+    """
+    Parse and validate a .tf.json configuration file for cloud module safety.
+    Enforces canonical cloud provider source addresses, provider alias prohibition,
+    external data source rejection, resource containment, provisioner prevention,
+    and local module source verification.
+    """
+    rel_path = json_file.relative_to(module_dir)
+    try:
+        content = json_file.read_text(encoding="utf-8")
+        data = json.loads(content)
+    except Exception as e:
+        raise SafetyViolation(f"Malformed or unreadable Terraform JSON file '{rel_path}': {e}")
+
+    if not isinstance(data, dict):
+        raise SafetyViolation(f"Terraform JSON file '{rel_path}' must contain a top-level JSON object.")
+
+    canonical_cloud = APPROVED_CLOUD_PROVIDERS.get(cloud_provider, set())
+    allowed_providers = canonical_cloud | APPROVED_LOCAL_PROVIDERS
+    canonical_sources = APPROVED_CLOUD_PROVIDER_SOURCES.get(cloud_provider, set())
+    allowed_sources = canonical_sources | APPROVED_LOCAL_PROVIDER_SOURCES
+
+    discovered_local_modules = []
+
+    # 1. Resources
+    resource_section = data.get("resource", {})
+    res_list = []
+    if isinstance(resource_section, dict):
+        res_list.append(resource_section)
+    elif isinstance(resource_section, list):
+        res_list.extend([x for x in resource_section if isinstance(x, dict)])
+
+    for entry in res_list:
+        for rtype, instances in entry.items():
+            rtype_lower = rtype.lower()
+            is_cloud_res = False
+            if cloud_provider == "google":
+                is_cloud_res = rtype_lower.startswith("google_") or rtype_lower.startswith("google-beta_")
+            elif cloud_provider == "azurerm":
+                is_cloud_res = rtype_lower.startswith("azurerm_") or rtype_lower.startswith("azuread_")
+            elif cloud_provider == "aws":
+                is_cloud_res = rtype_lower.startswith("aws_")
+
+            is_local = any(rtype_lower == prefix or rtype_lower.startswith(prefix) for prefix in ALLOWED_LOCAL_RESOURCE_PREFIXES)
+            if not (is_cloud_res or is_local):
+                raise SafetyViolation(
+                    f"Cloud Module Violation in '{rel_path}': declares unapproved resource type \"{rtype}\". "
+                    f"Reference modules are restricted to {cloud_provider} and approved local resources."
+                )
+            if isinstance(instances, dict):
+                for rname, inst_config in instances.items():
+                    if isinstance(inst_config, dict) and "provisioner" in inst_config:
+                        raise SafetyViolation(
+                            f"Provisioner Security Violation in '{rel_path}': resource \"{rtype}.{rname}\" defines provisioner. "
+                            "Provisioners (local-exec, remote-exec, file) are strictly forbidden in CI reference modules."
+                        )
+
+    # 2. Data sources
+    data_section = data.get("data", {})
+    data_list = []
+    if isinstance(data_section, dict):
+        data_list.append(data_section)
+    elif isinstance(data_section, list):
+        data_list.extend([x for x in data_section if isinstance(x, dict)])
+
+    for entry in data_list:
+        for dtype in entry.keys():
+            dtype_lower = dtype.lower()
+            if dtype_lower == "external" or dtype_lower.startswith("external_"):
+                raise SafetyViolation(
+                    f"External Data Source Violation in '{rel_path}': declares forbidden data source \"{dtype}\". "
+                    "data \"external\" allows arbitrary local process execution and is strictly prohibited in CI modules."
+                )
+            is_cloud_data = False
+            if cloud_provider == "google":
+                is_cloud_data = dtype_lower.startswith("google_") or dtype_lower.startswith("google-beta_")
+            elif cloud_provider == "azurerm":
+                is_cloud_data = dtype_lower.startswith("azurerm_") or dtype_lower.startswith("azuread_")
+            elif cloud_provider == "aws":
+                is_cloud_data = dtype_lower.startswith("aws_")
+
+            is_allowed_local = any(dtype_lower.startswith(prefix) for prefix in ALLOWED_LOCAL_DATA_PREFIXES)
+            if not (is_cloud_data or is_allowed_local):
+                raise SafetyViolation(
+                    f"Cloud Module Violation in '{rel_path}': declares unapproved data source \"{dtype}\". "
+                    f"Reference modules are restricted to {cloud_provider} and approved local data sources."
+                )
+
+    # 3. Provider blocks
+    provider_section = data.get("provider", {})
+    prov_list = []
+    if isinstance(provider_section, dict):
+        prov_list.append(provider_section)
+    elif isinstance(provider_section, list):
+        prov_list.extend([x for x in provider_section if isinstance(x, dict)])
+
+    for entry in prov_list:
+        for prov, configs in entry.items():
+            if prov.lower() not in allowed_providers:
+                raise SafetyViolation(
+                    f"Cloud Module Violation in '{rel_path}': declares unapproved provider \"{prov}\". "
+                    f"Permitted providers for {cloud_provider} module: {sorted(allowed_providers)}."
+                )
+            cfgs = configs if isinstance(configs, list) else [configs]
+            for c in cfgs:
+                if isinstance(c, dict) and "alias" in c:
+                    raise SafetyViolation(
+                        f"Security Violation in '{rel_path}': declares unapproved provider alias \"{c['alias']}\". "
                         "Real provider aliases in cloud reference modules are strictly prohibited to prevent mock bypass."
                     )
+
+    # 4. Terraform block: required_providers
+    tf_section = data.get("terraform", {})
+    tf_entries = tf_section if isinstance(tf_section, list) else [tf_section]
+    for tf_entry in tf_entries:
+        if isinstance(tf_entry, dict):
+            req_provs = tf_entry.get("required_providers", {})
+            if isinstance(req_provs, dict):
+                for prov_name, prov_spec in req_provs.items():
+                    if isinstance(prov_spec, dict):
+                        source = str(prov_spec.get("source", "")).lower().strip('"')
+                        if "external" in source:
+                            raise SafetyViolation(
+                                f"External Provider Violation in '{rel_path}': requires forbidden provider source \"{prov_spec.get('source')}\". "
+                                "hashicorp/external is strictly prohibited in CI modules."
+                            )
+                        if source and source not in allowed_sources:
+                            raise SafetyViolation(
+                                f"Cloud Module Violation in '{rel_path}': requires unapproved provider source \"{prov_spec.get('source')}\". "
+                                f"Permitted provider sources for {cloud_provider} module: {sorted(allowed_sources)}."
+                            )
+                    if prov_name.lower() not in allowed_providers:
+                        raise SafetyViolation(
+                            f"Cloud Module Violation in '{rel_path}': declares unapproved provider \"{prov_name}\" in required_providers. "
+                            f"Permitted providers: {sorted(allowed_providers)}."
+                        )
+
+    # 5. Modules
+    module_section = data.get("module", {})
+    if isinstance(module_section, dict):
+        for mod_name, mod_spec in module_section.items():
+            if isinstance(mod_spec, dict):
+                source = mod_spec.get("source")
+                if not source:
+                    raise SafetyViolation(
+                        f"Cloud Module Violation in '{rel_path}': module \"{mod_name}\" omits required 'source' attribute."
+                    )
+                source_str = str(source).strip()
+                if not (source_str.startswith("./") or source_str.startswith("../")):
+                    raise SafetyViolation(
+                        f"Cloud Module Violation in '{rel_path}': unapproved external module source \"{source_str}\". "
+                        "Reference modules may only reference local verified modules."
+                    )
+                discovered_local_modules.append(source_str)
+
+    return discovered_local_modules
+
+def validate_cloud_module_files(module_dir: Path, cloud_provider: str, repo_root: Path):
+    """
+    Recursively validate all configuration files (*.tf and *.tf.json) in cloud reference modules,
+    including nested submodules and referenced local modules.
+    Enforces canonical cloud provider sources, provider alias prohibition, external data source
+    rejection, resource containment, provisioner prevention, and module boundary containment.
+    """
+    visited_dirs = set()
+    dirs_to_visit = [module_dir]
+    all_config_files = []
+
+    while dirs_to_visit:
+        curr_dir = dirs_to_visit.pop(0).resolve()
+        if curr_dir in visited_dirs:
+            continue
+        visited_dirs.add(curr_dir)
+
+        if not curr_dir.exists() or not curr_dir.is_dir():
+            raise SafetyViolation(f"Referenced module directory does not exist: '{curr_dir}'")
+
+        try:
+            curr_dir.relative_to(repo_root)
+        except ValueError:
+            raise SafetyViolation(
+                f"Referenced module directory '{curr_dir}' resolves outside repository root '{repo_root}'"
+            )
+
+        # Ensure referenced directory does not escape module_dir boundary
+        try:
+            curr_dir.relative_to(module_dir.resolve())
+        except ValueError:
+            raise SafetyViolation(
+                f"Security Violation: Referenced module directory '{curr_dir}' is outside the approved "
+                f"module boundary '{module_dir.name}'."
+            )
+
+        ignored_names = {".git", ".terraform", ".venv", "__pycache__", "node_modules", "tests"}
+        dir_files = []
+        for root, dirs, files in os.walk(curr_dir):
+            dirs[:] = [d for d in dirs if d not in ignored_names and not d.startswith(".")]
+            for file in files:
+                if file.endswith(".tf") or file.endswith(".tf.json"):
+                    dir_files.append(Path(root) / file)
+
+        if curr_dir == module_dir.resolve() and not dir_files:
+            raise SafetyViolation(
+                f"No Terraform configuration files (*.tf, *.tf.json) found in cloud module '{module_dir.name}'"
+            )
+
+        all_config_files.extend(dir_files)
+
+        for cfg_file in dir_files:
+            if cfg_file.name.endswith(".tf.json"):
+                local_sources = inspect_cloud_tf_json_file(cfg_file, module_dir, cloud_provider)
+            else:
+                local_sources = inspect_cloud_tf_hcl_file(cfg_file, module_dir, cloud_provider)
+
+            for l_source in local_sources:
+                target_path = (cfg_file.parent / l_source).resolve()
+                if not target_path.exists() or not target_path.is_dir():
+                    raise SafetyViolation(
+                        f"Cloud Module Violation in '{cfg_file.relative_to(module_dir)}': "
+                        f"referenced local module path \"{l_source}\" does not exist."
+                    )
+                if target_path not in visited_dirs:
+                    dirs_to_visit.append(target_path)
 
 def inspect_tf_hcl_file(tf_file: Path, module_dir: Path) -> List[str]:
     """
@@ -986,6 +1384,11 @@ def inspect_tf_hcl_file(tf_file: Path, module_dir: Path) -> List[str]:
             if not item.labels:
                 raise SafetyViolation(f"Malformed data source declaration in '{rel_path}' at line {item.line}")
             dtype = item.labels[0].lower()
+            if dtype == "external" or dtype.startswith("external_"):
+                raise SafetyViolation(
+                    f"External Data Source Violation in '{rel_path}': declares forbidden data source \"{dtype}\". "
+                    "data \"external\" allows arbitrary local process execution and is strictly prohibited in CI modules."
+                )
             is_cloud = any(dtype.startswith(f"{cloud}_") or dtype == cloud for cloud in KNOWN_CLOUD_PROVIDERS)
             is_allowed_local = any(dtype.startswith(prefix) for prefix in ALLOWED_LOCAL_DATA_PREFIXES)
             if is_cloud or not is_allowed_local:
@@ -1013,6 +1416,11 @@ def inspect_tf_hcl_file(tf_file: Path, module_dir: Path) -> List[str]:
                             for sub_item in attr.value:
                                 if isinstance(sub_item, HclAttribute) and sub_item.name == "source":
                                     source_val = str(sub_item.value).lower().strip('"')
+                                    if "external" in source_val:
+                                        raise SafetyViolation(
+                                            f"External Provider Violation in '{rel_path}': requires forbidden provider source \"{sub_item.value}\". "
+                                            "hashicorp/external is strictly prohibited in CI modules."
+                                        )
                                     if source_val not in APPROVED_LOCAL_PROVIDER_SOURCES:
                                         raise SafetyViolation(
                                             f"Cloud-Free Violation in '{rel_path}': requires unapproved provider source \"{sub_item.value}\". "
@@ -1028,6 +1436,11 @@ def inspect_tf_hcl_file(tf_file: Path, module_dir: Path) -> List[str]:
                         attrs = attr.get_attributes()
                         if "source" in attrs:
                             source_val = str(attrs["source"]).lower().strip('"')
+                            if "external" in source_val:
+                                raise SafetyViolation(
+                                    f"External Provider Violation in '{rel_path}': requires forbidden provider source \"{attrs['source']}\". "
+                                    "hashicorp/external is strictly prohibited in CI modules."
+                                )
                             if source_val not in APPROVED_LOCAL_PROVIDER_SOURCES:
                                 raise SafetyViolation(
                                     f"Cloud-Free Violation in '{rel_path}': requires unapproved provider source \"{attrs['source']}\". "
@@ -1119,6 +1532,11 @@ def inspect_tf_json_file(json_file: Path, module_dir: Path) -> List[str]:
     if isinstance(data_section, dict):
         for dtype in data_section.keys():
             dtype_lower = dtype.lower()
+            if dtype_lower == "external" or dtype_lower.startswith("external_"):
+                raise SafetyViolation(
+                    f"External Data Source Violation in '{rel_path}': declares forbidden data source \"{dtype}\". "
+                    "data \"external\" allows arbitrary local process execution and is strictly prohibited in CI modules."
+                )
             is_cloud = any(dtype_lower.startswith(f"{cloud}_") or dtype_lower == cloud for cloud in KNOWN_CLOUD_PROVIDERS)
             is_allowed_local = any(dtype_lower.startswith(prefix) for prefix in ALLOWED_LOCAL_DATA_PREFIXES)
             if is_cloud or not is_allowed_local:
@@ -1131,6 +1549,11 @@ def inspect_tf_json_file(json_file: Path, module_dir: Path) -> List[str]:
             if isinstance(entry, dict):
                 for dtype in entry.keys():
                     dtype_lower = dtype.lower()
+                    if dtype_lower == "external" or dtype_lower.startswith("external_"):
+                        raise SafetyViolation(
+                            f"External Data Source Violation in '{rel_path}': declares forbidden data source \"{dtype}\". "
+                            "data \"external\" allows arbitrary local process execution and is strictly prohibited in CI modules."
+                        )
                     is_cloud = any(dtype_lower.startswith(f"{cloud}_") or dtype_lower == cloud for cloud in KNOWN_CLOUD_PROVIDERS)
                     is_allowed_local = any(dtype_lower.startswith(prefix) for prefix in ALLOWED_LOCAL_DATA_PREFIXES)
                     if is_cloud or not is_allowed_local:
@@ -1166,6 +1589,11 @@ def inspect_tf_json_file(json_file: Path, module_dir: Path) -> List[str]:
                 for prov_name, prov_spec in req_provs.items():
                     if isinstance(prov_spec, dict):
                         source = str(prov_spec.get("source", "")).lower().strip('"')
+                        if "external" in source:
+                            raise SafetyViolation(
+                                f"External Provider Violation in '{rel_path}': requires forbidden provider source \"{prov_spec.get('source')}\". "
+                                "hashicorp/external is strictly prohibited in CI modules."
+                            )
                         if source and source not in APPROVED_LOCAL_PROVIDER_SOURCES:
                             raise SafetyViolation(
                                 f"Cloud-Free Violation in '{rel_path}': requires unapproved provider source \"{prov_spec.get('source')}\". "
@@ -1276,7 +1704,7 @@ def validate_module(
 
     # 2. Validate configuration files
     if classification == "cloud":
-        validate_cloud_module_files(module_dir)
+        validate_cloud_module_files(module_dir, cloud_provider, resolved_repo_root)
     else:
         validate_cloud_free_module_files(module_dir, resolved_repo_root)
 
