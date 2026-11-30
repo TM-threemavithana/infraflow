@@ -22,6 +22,7 @@ Verifies:
 import os
 import sys
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -221,19 +222,22 @@ class TestTerraformSafetyValidator(unittest.TestCase):
     def tearDown(self):
         self.tmp_dir_obj.cleanup()
 
-    def _setup_cloud_module(self, name: str = "aws-reference-module") -> Path:
-        m_dir = self.tmp_dir / name
+    def _setup_cloud_module(self, rel_path: str = "examples/aws-reference-module") -> Path:
+        m_dir = self.tmp_dir / rel_path
         m_dir.mkdir(parents=True, exist_ok=True)
         (m_dir / "tests").mkdir(parents=True, exist_ok=True)
         (m_dir / "main.tf").write_text('provider "aws" {}\nresource "aws_s3_bucket" "b" {}\n')
         return m_dir
 
-    def _setup_cloud_free_module(self, name: str = "cloud-free-module") -> Path:
-        m_dir = self.tmp_dir / name
+    def _setup_cloud_free_module(self, rel_path: str = "examples/cloud-free-module") -> Path:
+        m_dir = self.tmp_dir / rel_path
         m_dir.mkdir(parents=True, exist_ok=True)
         (m_dir / "tests").mkdir(parents=True, exist_ok=True)
         (m_dir / "main.tf").write_text('resource "terraform_data" "d" {}\n')
         return m_dir
+
+    def _validate(self, m_dir: Path, **kwargs):
+        return tf_safety.validate_module(str(m_dir), repo_root=self.tmp_dir, **kwargs)
 
     def test_01_valid_cloud_module_succeeds(self):
         """Valid cloud module with mock provider and command = plan must pass validation."""
@@ -248,7 +252,7 @@ class TestTerraformSafetyValidator(unittest.TestCase):
             '  }\n'
             '}\n'
         )
-        validated = tf_safety.validate_module(str(m_dir))
+        validated = self._validate(m_dir)
         self.assertEqual(len(validated), 1)
 
     def test_02_two_test_files_one_unmocked_fails_closed(self):
@@ -261,7 +265,7 @@ class TestTerraformSafetyValidator(unittest.TestCase):
             '# Missing mock provider!\nrun "r2" { command = plan }\n'
         )
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
+            self._validate(m_dir)
         self.assertIn("does not declare required mock_provider", str(ctx.exception))
         self.assertIn("bad.tftest.hcl", str(ctx.exception))
 
@@ -275,7 +279,7 @@ class TestTerraformSafetyValidator(unittest.TestCase):
             '}\n'
         )
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
+            self._validate(m_dir)
         self.assertIn("omits 'command'", str(ctx.exception))
 
     def test_04_command_apply_fails_closed(self):
@@ -288,7 +292,7 @@ class TestTerraformSafetyValidator(unittest.TestCase):
             '}\n'
         )
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
+            self._validate(m_dir)
         self.assertIn("command = apply", str(ctx.exception))
 
     def test_05_root_level_unmocked_test_file_rejected(self):
@@ -301,7 +305,7 @@ class TestTerraformSafetyValidator(unittest.TestCase):
             '# Root level test without mock\nrun "r_root" { command = plan }\n'
         )
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
+            self._validate(m_dir)
         self.assertIn("root_test.tftest.hcl", str(ctx.exception))
         self.assertIn("does not declare required mock_provider", str(ctx.exception))
 
@@ -310,7 +314,7 @@ class TestTerraformSafetyValidator(unittest.TestCase):
         m_dir = self._setup_cloud_module()
         (m_dir / "tests" / "sample.tftest.json").write_text('{"run": []}')
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
+            self._validate(m_dir)
         self.assertIn("JSON test files (.tftest.json) are rejected", str(ctx.exception))
 
     def test_07_real_provider_override_rejected(self):
@@ -322,7 +326,7 @@ class TestTerraformSafetyValidator(unittest.TestCase):
             'run "r1" { command = plan }\n'
         )
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
+            self._validate(m_dir)
         self.assertIn("Real provider overrides and unapproved provider blocks are strictly prohibited", str(ctx.exception))
 
     def test_08_cloud_free_module_rejects_cloud_resources(self):
@@ -331,7 +335,7 @@ class TestTerraformSafetyValidator(unittest.TestCase):
         (m_dir / "main.tf").write_text('resource "aws_s3_bucket" "leak" {}\n')
         (m_dir / "tests" / "unit.tftest.hcl").write_text('run "r1" { command = plan }\n')
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
+            self._validate(m_dir)
         self.assertIn("declares non-local resource type \"aws_s3_bucket\"", str(ctx.exception))
 
     def test_09_cloud_free_module_rejects_cloud_providers(self):
@@ -340,8 +344,8 @@ class TestTerraformSafetyValidator(unittest.TestCase):
         (m_dir / "main.tf").write_text('provider "azurerm" {}\n')
         (m_dir / "tests" / "unit.tftest.hcl").write_text('run "r1" { command = plan }\n')
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
-        self.assertIn("declares cloud provider \"azurerm\"", str(ctx.exception))
+            self._validate(m_dir)
+        self.assertIn("declares unapproved provider \"azurerm\"", str(ctx.exception))
 
     def test_10_cloud_free_module_rejects_cloud_sources(self):
         """Cloud-free module requiring cloud provider sources must be rejected."""
@@ -357,15 +361,15 @@ class TestTerraformSafetyValidator(unittest.TestCase):
         )
         (m_dir / "tests" / "unit.tftest.hcl").write_text('run "r1" { command = plan }\n')
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
-        self.assertIn("requires cloud provider source \"hashicorp/google\"", str(ctx.exception))
+            self._validate(m_dir)
+        self.assertIn("requires unapproved provider source \"hashicorp/google\"", str(ctx.exception))
 
     def test_11_zero_test_files_rejected(self):
         """Module with zero test files must be rejected."""
         m_dir = self._setup_cloud_free_module()
         # tests/ directory has no .tftest.hcl files
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
+            self._validate(m_dir)
         self.assertIn("Zero test files (*.tftest.hcl) found", str(ctx.exception))
 
     def test_12_live_credentials_in_environment_rejected(self):
@@ -378,7 +382,7 @@ class TestTerraformSafetyValidator(unittest.TestCase):
         try:
             os.environ["AWS_ACCESS_KEY_ID"] = "AKIA_MOCK_LEAK_TEST"
             with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-                tf_safety.validate_module(str(m_dir))
+                self._validate(m_dir)
             self.assertIn("Credential environment variable 'AWS_ACCESS_KEY_ID' is populated", str(ctx.exception))
         finally:
             if old_val is not None:
@@ -399,7 +403,7 @@ class TestTerraformSafetyValidator(unittest.TestCase):
             '}\n'
         )
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
+            self._validate(m_dir)
         self.assertIn("does not declare required mock_provider \"aws\"", str(ctx.exception))
 
     def test_14_mock_provider_in_multiline_string_rejected(self):
@@ -417,7 +421,7 @@ class TestTerraformSafetyValidator(unittest.TestCase):
             '}\n'
         )
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
+            self._validate(m_dir)
         self.assertIn("does not declare required mock_provider \"aws\"", str(ctx.exception))
 
     def test_15_mock_provider_in_quoted_string_rejected(self):
@@ -432,7 +436,7 @@ class TestTerraformSafetyValidator(unittest.TestCase):
             '}\n'
         )
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
+            self._validate(m_dir)
         self.assertIn("does not declare required mock_provider \"aws\"", str(ctx.exception))
 
     def test_16_nested_cloud_resources_in_submodule_rejected(self):
@@ -444,7 +448,7 @@ class TestTerraformSafetyValidator(unittest.TestCase):
         (m_dir / "tests" / "unit.tftest.hcl").write_text('run "r1" { command = plan }\n')
 
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
+            self._validate(m_dir)
         self.assertIn("declares non-local resource type \"aws_vpc\"", str(ctx.exception))
 
     def test_17_terraform_json_declaring_cloud_resource_rejected(self):
@@ -463,7 +467,7 @@ class TestTerraformSafetyValidator(unittest.TestCase):
         (m_dir / "tests" / "unit.tftest.hcl").write_text('run "r1" { command = plan }\n')
 
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
+            self._validate(m_dir)
         self.assertIn("declares non-local resource type \"google_storage_bucket\"", str(ctx.exception))
 
     def test_18_cloud_data_source_in_hcl_rejected(self):
@@ -473,7 +477,7 @@ class TestTerraformSafetyValidator(unittest.TestCase):
         (m_dir / "tests" / "unit.tftest.hcl").write_text('run "r1" { command = plan }\n')
 
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
+            self._validate(m_dir)
         self.assertIn("declares cloud data source \"aws_s3_bucket\"", str(ctx.exception))
 
     def test_19_cloud_data_source_in_tf_json_rejected(self):
@@ -492,7 +496,7 @@ class TestTerraformSafetyValidator(unittest.TestCase):
         (m_dir / "tests" / "unit.tftest.hcl").write_text('run "r1" { command = plan }\n')
 
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
+            self._validate(m_dir)
         self.assertIn("declares cloud data source \"azurerm_resource_group\"", str(ctx.exception))
 
     def test_20_unapproved_external_module_source_in_hcl_rejected(self):
@@ -506,7 +510,7 @@ class TestTerraformSafetyValidator(unittest.TestCase):
         (m_dir / "tests" / "unit.tftest.hcl").write_text('run "r1" { command = plan }\n')
 
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
+            self._validate(m_dir)
         self.assertIn("unapproved external module source \"terraform-aws-modules/vpc/aws\"", str(ctx.exception))
 
     def test_21_unapproved_git_module_source_in_tf_json_rejected(self):
@@ -523,7 +527,7 @@ class TestTerraformSafetyValidator(unittest.TestCase):
         (m_dir / "tests" / "unit.tftest.hcl").write_text('run "r1" { command = plan }\n')
 
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
+            self._validate(m_dir)
         self.assertIn("unapproved external module source \"git::https://github.com/terraform-aws-modules/terraform-aws-vpc.git\"", str(ctx.exception))
 
     def test_22_unknown_module_path_rejected_by_default(self):
@@ -535,9 +539,9 @@ class TestTerraformSafetyValidator(unittest.TestCase):
         (unknown_dir / "tests" / "unit.tftest.hcl").write_text('run "r1" { command = plan }\n')
 
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(unknown_dir))
+            self._validate(unknown_dir)
         self.assertIn("Unrecognized or unapproved module path 'unapproved-infrastructure-module'", str(ctx.exception))
-        self.assertIn("Platform safety policy rejects unknown module paths by default", str(ctx.exception))
+        self.assertIn("Platform safety policy rejects arbitrary or unapproved module paths by default", str(ctx.exception))
 
     def test_23_valid_cloud_free_module_with_local_module_and_json_succeeds(self):
         """Valid cloud-free module declaring local relative module and .tf.json passes."""
@@ -560,7 +564,7 @@ class TestTerraformSafetyValidator(unittest.TestCase):
         }))
         (m_dir / "tests" / "unit.tftest.hcl").write_text('run "r1" { command = plan }\n')
 
-        validated = tf_safety.validate_module(str(m_dir))
+        validated = self._validate(m_dir)
         self.assertEqual(len(validated), 1)
 
     def test_24_run_block_with_command_plan_in_comment_fails_closed(self):
@@ -574,8 +578,226 @@ class TestTerraformSafetyValidator(unittest.TestCase):
             '}\n'
         )
         with self.assertRaises(tf_safety.SafetyViolation) as ctx:
-            tf_safety.validate_module(str(m_dir))
+            self._validate(m_dir)
         self.assertIn("command = apply", str(ctx.exception))
+
+    def test_25_cloud_free_run_omitted_command_fails_closed(self):
+        """Cloud-free module run block omitting command must be rejected (Terraform defaults to apply)."""
+        m_dir = self._setup_cloud_free_module()
+        (m_dir / "tests" / "unit.tftest.hcl").write_text(
+            'run "test_no_command" {\n'
+            '  # command is omitted\n'
+            '}\n'
+        )
+        with self.assertRaises(tf_safety.SafetyViolation) as ctx:
+            self._validate(m_dir)
+        self.assertIn("omits 'command'", str(ctx.exception))
+        self.assertIn("All runs in both cloud and cloud-free modules must explicitly state 'command = plan'", str(ctx.exception))
+
+    def test_26_cloud_free_run_command_apply_fails_closed(self):
+        """Cloud-free module run block specifying command = apply must be rejected."""
+        m_dir = self._setup_cloud_free_module()
+        (m_dir / "tests" / "unit.tftest.hcl").write_text(
+            'run "test_apply" {\n'
+            '  command = apply\n'
+            '}\n'
+        )
+        with self.assertRaises(tf_safety.SafetyViolation) as ctx:
+            self._validate(m_dir)
+        self.assertIn("command = apply", str(ctx.exception))
+        self.assertIn("Non-plan executions are strictly forbidden in CI", str(ctx.exception))
+
+    def test_27_null_resource_with_local_exec_rejected(self):
+        """Cloud-free module containing null_resource with local-exec provisioner must be rejected."""
+        m_dir = self._setup_cloud_free_module()
+        (m_dir / "main.tf").write_text(
+            'resource "null_resource" "exec" {\n'
+            '  provisioner "local-exec" {\n'
+            '    command = "echo unsafe"\n'
+            '  }\n'
+            '}\n'
+        )
+        (m_dir / "tests" / "unit.tftest.hcl").write_text('run "r1" { command = plan }\n')
+        with self.assertRaises(tf_safety.SafetyViolation) as ctx:
+            self._validate(m_dir)
+        self.assertIn("defines provisioner \"local-exec\"", str(ctx.exception))
+        self.assertIn("Provisioners (local-exec, remote-exec, file) are strictly forbidden in CI modules", str(ctx.exception))
+
+    def test_28_terraform_data_with_provisioner_rejected(self):
+        """Cloud-free module containing terraform_data with provisioner (HCL and JSON) must be rejected."""
+        m_dir = self._setup_cloud_free_module()
+        (m_dir / "main.tf").write_text(
+            'resource "terraform_data" "remote" {\n'
+            '  provisioner "remote-exec" {\n'
+            '    inline = ["whoami"]\n'
+            '  }\n'
+            '}\n'
+        )
+        (m_dir / "tests" / "unit.tftest.hcl").write_text('run "r1" { command = plan }\n')
+        with self.assertRaises(tf_safety.SafetyViolation) as ctx:
+            self._validate(m_dir)
+        self.assertIn("defines provisioner \"remote-exec\"", str(ctx.exception))
+
+        # Also test .tf.json provisioner rejection
+        (m_dir / "main.tf").write_text('resource "terraform_data" "clean" {}\n')
+        json_content = {
+            "resource": {
+                "terraform_data": {
+                    "pwn": {
+                        "provisioner": {
+                            "local-exec": {
+                                "command": "id"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (m_dir / "prov.tf.json").write_text(json.dumps(json_content))
+        with self.assertRaises(tf_safety.SafetyViolation) as ctx:
+            self._validate(m_dir)
+        self.assertIn("defines provisioner", str(ctx.exception))
+
+    def test_29_cloud_test_providers_mapped_to_real_alias_rejected(self):
+        """Cloud test file mapping run providers to an unmocked real provider alias must be rejected."""
+        m_dir = self._setup_cloud_module()
+        (m_dir / "tests" / "test_alias.tftest.hcl").write_text(
+            'mock_provider "aws" {}\n'
+            'run "verify" {\n'
+            '  command = plan\n'
+            '  providers = {\n'
+            '    aws = aws.production\n'
+            '  }\n'
+            '}\n'
+        )
+        with self.assertRaises(tf_safety.SafetyViolation) as ctx:
+            self._validate(m_dir)
+        self.assertIn("maps provider \"aws\" to unapproved or real configuration \"aws.production\"", str(ctx.exception))
+        self.assertIn("Mocked providers cannot be bypassed via aliases", str(ctx.exception))
+
+    def test_30_cloud_test_unapproved_provider_alias_rejected(self):
+        """Cloud test file mapping run providers to an unapproved target provider must be rejected."""
+        m_dir = self._setup_cloud_module()
+        (m_dir / "tests" / "test_unapproved.tftest.hcl").write_text(
+            'mock_provider "aws" {}\n'
+            'run "verify" {\n'
+            '  command = plan\n'
+            '  providers = {\n'
+            '    aws = google\n'
+            '  }\n'
+            '}\n'
+        )
+        with self.assertRaises(tf_safety.SafetyViolation) as ctx:
+            self._validate(m_dir)
+        self.assertIn("maps provider \"aws\" to unapproved or real configuration \"google\"", str(ctx.exception))
+
+    def test_31_cloud_test_unvalidated_alternate_module_rejected(self):
+        """Cloud test run specifying unapproved external module source must be rejected."""
+        m_dir = self._setup_cloud_module()
+        (m_dir / "tests" / "test_ext_mod.tftest.hcl").write_text(
+            'mock_provider "aws" {}\n'
+            'run "verify" {\n'
+            '  command = plan\n'
+            '  module {\n'
+            '    source = "terraform-aws-modules/vpc/aws"\n'
+            '  }\n'
+            '}\n'
+        )
+        with self.assertRaises(tf_safety.SafetyViolation) as ctx:
+            self._validate(m_dir)
+        self.assertIn("specifies unapproved external module target \"terraform-aws-modules/vpc/aws\"", str(ctx.exception))
+        self.assertIn("Only local verified module targets within the approved module boundary are permitted", str(ctx.exception))
+
+    def test_32_cloud_free_test_registry_module_rejected(self):
+        """Cloud-free test run targeting external registry module must be rejected."""
+        m_dir = self._setup_cloud_free_module()
+        (m_dir / "tests" / "test_registry.tftest.hcl").write_text(
+            'run "verify" {\n'
+            '  command = plan\n'
+            '  module {\n'
+            '    source = "hashicorp/consul/aws"\n'
+            '  }\n'
+            '}\n'
+        )
+        with self.assertRaises(tf_safety.SafetyViolation) as ctx:
+            self._validate(m_dir)
+        self.assertIn("specifies unapproved external module source \"hashicorp/consul/aws\"", str(ctx.exception))
+        self.assertIn("Only local verified modules are permitted", str(ctx.exception))
+
+    def test_33_unapproved_provider_block_rejected(self):
+        """Cloud-free module declaring unapproved provider block (docker/vault) must be rejected."""
+        m_dir = self._setup_cloud_free_module()
+        (m_dir / "main.tf").write_text(
+            'provider "docker" {\n'
+            '  host = "unix:///var/run/docker.sock"\n'
+            '}\n'
+        )
+        (m_dir / "tests" / "unit.tftest.hcl").write_text('run "r1" { command = plan }\n')
+        with self.assertRaises(tf_safety.SafetyViolation) as ctx:
+            self._validate(m_dir)
+        self.assertIn("declares unapproved provider \"docker\"", str(ctx.exception))
+        self.assertIn("Cloud-free modules are restricted to approved local providers", str(ctx.exception))
+
+    def test_34_unapproved_provider_source_hcl_and_json_rejected(self):
+        """Cloud-free module requiring unapproved provider sources in HCL or JSON must be rejected."""
+        m_dir = self._setup_cloud_free_module()
+        (m_dir / "main.tf").write_text(
+            'terraform {\n'
+            '  required_providers {\n'
+            '    vault = {\n'
+            '      source = "hashicorp/vault"\n'
+            '    }\n'
+            '  }\n'
+            '}\n'
+        )
+        (m_dir / "tests" / "unit.tftest.hcl").write_text('run "r1" { command = plan }\n')
+        with self.assertRaises(tf_safety.SafetyViolation) as ctx:
+            self._validate(m_dir)
+        self.assertIn("requires unapproved provider source \"hashicorp/vault\"", str(ctx.exception))
+
+        # Reset main.tf to valid
+        (m_dir / "main.tf").write_text('resource "terraform_data" "d" {}\n')
+        # Test .tf.json with unapproved provider source
+        json_req = {
+            "terraform": {
+                "required_providers": {
+                    "kubernetes": {
+                        "source": "hashicorp/kubernetes"
+                    }
+                }
+            }
+        }
+        (m_dir / "prov.tf.json").write_text(json.dumps(json_req))
+        with self.assertRaises(tf_safety.SafetyViolation) as ctx:
+            self._validate(m_dir)
+        self.assertIn("requires unapproved provider source \"hashicorp/kubernetes\"", str(ctx.exception))
+
+    def test_35_external_dir_with_approved_basename_rejected(self):
+        """Arbitrary external directory using an approved basename must be rejected by default."""
+        # 1. Directory outside repo_root entirely
+        outside_tmp = Path(tempfile.mkdtemp())
+        outside_dir = outside_tmp / "aws-reference-module"
+        outside_dir.mkdir(parents=True, exist_ok=True)
+        (outside_dir / "main.tf").write_text('resource "terraform_data" "d" {}\n')
+        (outside_dir / "tests").mkdir()
+        (outside_dir / "tests" / "unit.tftest.hcl").write_text('run "r1" { command = plan }\n')
+        try:
+            with self.assertRaises(tf_safety.SafetyViolation) as ctx:
+                self._validate(outside_dir)
+            self.assertIn("is outside repository root", str(ctx.exception))
+        finally:
+            shutil.rmtree(outside_tmp, ignore_errors=True)
+
+        # 2. Directory inside repo_root with approved basename but unapproved relative path
+        nested_dir = self.tmp_dir / "nested" / "unapproved" / "aws-reference-module"
+        nested_dir.mkdir(parents=True, exist_ok=True)
+        (nested_dir / "main.tf").write_text('resource "terraform_data" "d" {}\n')
+        (nested_dir / "tests").mkdir()
+        (nested_dir / "tests" / "unit.tftest.hcl").write_text('run "r1" { command = plan }\n')
+        with self.assertRaises(tf_safety.SafetyViolation) as ctx:
+            self._validate(nested_dir)
+        self.assertIn("Unrecognized or unapproved module path", str(ctx.exception))
+        self.assertIn("Basename matching is prohibited", str(ctx.exception))
 
 
 if __name__ == "__main__":

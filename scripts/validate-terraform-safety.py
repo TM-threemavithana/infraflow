@@ -5,7 +5,9 @@ InfraFlow Structural Terraform Cloud-Free Safety Validator
 Performs strict, per-file and per-run static structural AST validation of Terraform modules
 and native test files before any `terraform test` invocation.
 Replaces regex matching with an explicit structural tokenizer and AST parser.
-Ensures commented-out and quoted text cannot satisfy safety requirements.
+Ensures plan-only execution across all modules, prevents provisioner execution,
+enforces strict provider allowlisting, validates run.providers / run.module,
+and strictly enforces repository-root-relative path classification.
 """
 
 import os
@@ -15,31 +17,63 @@ import argparse
 from pathlib import Path
 from typing import Any, List, Dict, Set, Tuple, Optional
 
-KNOWN_CLOUD_PROVIDERS = {"aws", "azurerm", "azuread", "google", "google-beta", "alicloud", "oci"}
-ALLOWED_LOCAL_RESOURCE_PREFIXES = {"terraform_data", "null_resource", "local_", "random_", "time_"}
-ALLOWED_LOCAL_DATA_PREFIXES = {"local_", "archive_", "template_", "null_"}
+# Explicit repository root
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
-CLOUD_MODULE_MAPPINGS = {
+# Approved cloud reference modules mapped to their required mock provider
+APPROVED_CLOUD_MODULES = {
     "examples/aws-reference-module": "aws",
     "examples/azure-reference-module": "azurerm",
     "examples/gcp-reference-module": "google",
 }
 
-CLOUD_FREE_MODULES = {
+# Approved cloud-free module repository paths
+APPROVED_CLOUD_FREE_MODULES = {
     "examples/cloud-free-module",
     "templates/consumer-repository/terraform",
 }
 
-APPROVED_CLOUD_MODULE_NAMES = {
-    "aws-reference-module": "aws",
-    "azure-reference-module": "azurerm",
-    "gcp-reference-module": "google",
+# Explicit allowlist of approved local providers for cloud-free modules.
+# All unapproved or external providers (including AWS, Azure, GCP, Kubernetes,
+# Docker, HTTP, Vault, etc.) are strictly rejected by default.
+APPROVED_LOCAL_PROVIDERS = {
+    "local",
+    "random",
+    "null",
+    "time",
+    "tls",
+    "template",
 }
 
-APPROVED_CLOUD_FREE_MODULE_NAMES = {
-    "cloud-free-module",
-    "consumer-repository-terraform",
+# Approved provider source addresses for cloud-free modules
+APPROVED_LOCAL_PROVIDER_SOURCES = {
+    "hashicorp/local",
+    "hashicorp/random",
+    "hashicorp/null",
+    "hashicorp/time",
+    "hashicorp/tls",
+    "hashicorp/template",
 }
+
+# Permitted local resource prefixes for cloud-free modules
+ALLOWED_LOCAL_RESOURCE_PREFIXES = {
+    "terraform_data",
+    "null_resource",
+    "local_",
+    "random_",
+    "time_",
+}
+
+# Permitted local data source prefixes for cloud-free modules
+ALLOWED_LOCAL_DATA_PREFIXES = {
+    "local_",
+    "archive_",
+    "template_",
+    "null_",
+}
+
+# Known cloud providers for isolation checks
+KNOWN_CLOUD_PROVIDERS = {"aws", "azurerm", "azuread", "google", "google-beta", "alicloud", "oci"}
 
 class SafetyViolation(Exception):
     """Raised when a safety invariant or policy rule is violated."""
@@ -401,7 +435,6 @@ class HclParser:
         elif is_block:
             return self._parse_block()
         else:
-            # Skip unrecognized stray token
             self.consume()
             return None
 
@@ -422,7 +455,6 @@ class HclParser:
             else:
                 self.consume()
 
-        # Parse block body until matching '}'
         body = []
         closed = False
         while self.pos < len(self.tokens):
@@ -483,7 +515,6 @@ class HclParser:
                     depth -= 1
                     if depth == 0:
                         break
-            # Parse inner statements (excluding outer { and })
             inner_tokens = obj_tokens[1:-1]
             return HclParser(inner_tokens).parse()
 
@@ -502,7 +533,7 @@ class HclParser:
                         break
             return [t.value for t in list_tokens[1:-1] if t.type != TokenType.COMMA]
 
-        # Case 3: Other expressions (literals, identifiers, function calls, arithmetic, etc.)
+        # Case 3: Other expressions
         expr_tokens = []
         paren_depth = 0
         bracket_depth = 0
@@ -544,20 +575,32 @@ class HclParser:
             return None
         if len(expr_tokens) == 1:
             return expr_tokens[0].value
-        return " ".join(t.value for t in expr_tokens)
 
-def parse_tftest_ast(content: str) -> Tuple[Set[str], List[Tuple[str, str]], List[Dict[str, Any]]]:
+        # Reconstruct dotted paths without spaces around dots
+        res = []
+        for t in expr_tokens:
+            if res and res[-1] == "." or t.value == ".":
+                res.append(t.value)
+            elif not res:
+                res.append(t.value)
+            else:
+                res.append(" " + t.value)
+        return "".join(res)
+
+def parse_tftest_ast(content: str) -> Tuple[Set[str], Set[Tuple[str, Optional[str]]], List[Tuple[str, str, Optional[str]]], List[Dict[str, Any]]]:
     """
     Parse a .tftest.hcl file into structural AST elements:
       - mock_providers: set of mock provider names declared via mock_provider "<name>" {}
-      - real_provider_overrides: list of any override_provider or provider blocks
-      - runs: list of run block descriptions {name, command, line}
+      - mock_provider_aliases: set of (provider_name, alias) tuples
+      - real_provider_overrides: list of any override_provider or real provider blocks (type, name, alias)
+      - runs: list of run block descriptions {name, command, providers, module_source, line}
     """
     tokens = tokenize_hcl(content)
     parser = HclParser(tokens)
     items = parser.parse()
 
     mock_providers = set()
+    mock_provider_aliases = set()
     real_provider_overrides = []
     runs = []
 
@@ -565,21 +608,47 @@ def parse_tftest_ast(content: str) -> Tuple[Set[str], List[Tuple[str, str]], Lis
         if isinstance(item, HclBlock):
             if item.block_type == "mock_provider":
                 if item.labels:
-                    mock_providers.add(item.labels[0])
+                    prov_name = item.labels[0]
+                    mock_providers.add(prov_name)
+                    attrs = item.get_attributes()
+                    alias_val = attrs.get("alias")
+                    mock_provider_aliases.add((prov_name, str(alias_val).strip('"').strip() if alias_val else None))
             elif item.block_type in ("override_provider", "provider"):
                 prov_name = item.labels[0] if item.labels else "unknown"
-                real_provider_overrides.append((item.block_type, prov_name))
+                attrs = item.get_attributes()
+                alias_val = attrs.get("alias")
+                real_provider_overrides.append((item.block_type, prov_name, str(alias_val).strip('"').strip() if alias_val else None))
             elif item.block_type == "run":
                 run_name = item.labels[0] if item.labels else "unnamed_run"
                 attrs = item.get_attributes()
                 cmd_val = attrs.get("command")
+
+                # Extract providers mapping
+                providers_map = {}
+                prov_attr = attrs.get("providers")
+                if isinstance(prov_attr, list):
+                    for sub in prov_attr:
+                        if isinstance(sub, HclAttribute):
+                            providers_map[sub.name] = str(sub.value).strip()
+                elif isinstance(prov_attr, dict):
+                    providers_map = {k: str(v).strip() for k, v in prov_attr.items()}
+
+                # Extract module source from nested module block
+                module_source = None
+                for mod_block in item.get_blocks("module"):
+                    mod_attrs = mod_block.get_attributes()
+                    if "source" in mod_attrs:
+                        module_source = str(mod_attrs["source"]).strip('"').strip()
+
                 runs.append({
                     "name": run_name,
                     "command": str(cmd_val) if cmd_val is not None else None,
+                    "providers": providers_map,
+                    "module_source": module_source,
                     "line": item.line,
                 })
 
-    return mock_providers, real_provider_overrides, runs
+    return mock_providers, mock_provider_aliases, real_provider_overrides, runs
 
 def check_credentials_isolation():
     """Verify no live cloud credentials are leaked into the environment."""
@@ -603,43 +672,48 @@ def check_credentials_isolation():
                 "Refusing execution to maintain cloud-free invariant."
             )
 
-def classify_module(module_dir: Path, explicit_mode: Optional[str] = None) -> Tuple[str, Optional[str]]:
+def classify_module(
+    module_dir: Path,
+    explicit_mode: Optional[str] = None,
+    repo_root: Optional[Path] = None,
+) -> Tuple[str, Optional[str]]:
     """
     Classify module path into ('cloud', provider_name) or ('cloud_free', None).
-    Fails closed: rejects unknown module paths by default.
+    Uses strict repository-root-relative path matching.
+    Rejects arbitrary external directories even if their basename matches an approved name.
     """
     if explicit_mode:
         if explicit_mode == "cloud_free":
             return ("cloud_free", None)
-        elif explicit_mode in KNOWN_CLOUD_PROVIDERS:
+        elif explicit_mode in APPROVED_CLOUD_MODULES.values():
             return ("cloud", explicit_mode)
         else:
             raise SafetyViolation(f"Invalid explicit mode/provider '{explicit_mode}'")
 
-    norm_path = str(module_dir.resolve()).replace("\\", "/")
-    base_name = module_dir.name
+    target_dir = module_dir.resolve()
+    root_dir = (repo_root or REPO_ROOT).resolve()
 
-    # 1. Match full path suffix against registered modules
-    for rel_path, provider in CLOUD_MODULE_MAPPINGS.items():
-        if norm_path.endswith(rel_path):
-            return ("cloud", provider)
+    try:
+        rel_path = target_dir.relative_to(root_dir)
+        rel_path_str = str(rel_path).replace("\\", "/")
+    except ValueError:
+        raise SafetyViolation(
+            f"Security Policy Violation: Module path '{target_dir}' is outside repository root '{root_dir}'. "
+            "Arbitrary external directories are strictly rejected."
+        )
 
-    for rel_path in CLOUD_FREE_MODULES:
-        if norm_path.endswith(rel_path):
-            return ("cloud_free", None)
+    if rel_path_str in APPROVED_CLOUD_MODULES:
+        return ("cloud", APPROVED_CLOUD_MODULES[rel_path_str])
 
-    # 2. Match basename against approved module names
-    if base_name in APPROVED_CLOUD_MODULE_NAMES:
-        return ("cloud", APPROVED_CLOUD_MODULE_NAMES[base_name])
-
-    if base_name in APPROVED_CLOUD_FREE_MODULE_NAMES:
+    if rel_path_str in APPROVED_CLOUD_FREE_MODULES:
         return ("cloud_free", None)
 
     # Fail closed: reject unknown paths by default
     raise SafetyViolation(
-        f"Security Policy Violation: Unrecognized or unapproved module path '{base_name}'. "
-        "Platform safety policy rejects unknown module paths by default. "
-        "Modules must be registered in the platform catalog or explicitly designated."
+        f"Security Policy Violation: Unrecognized or unapproved module path '{rel_path_str}'. "
+        "Platform safety policy rejects arbitrary or unapproved module paths by default. "
+        "Basename matching is prohibited; modules must reside at registered repository-relative paths: "
+        f"{sorted(list(APPROVED_CLOUD_MODULES.keys()) + list(APPROVED_CLOUD_FREE_MODULES))}."
     )
 
 def find_all_test_files(module_dir: Path) -> List[Path]:
@@ -677,37 +751,33 @@ def find_all_test_files(module_dir: Path) -> List[Path]:
 
     return sorted(test_files)
 
-def validate_cloud_module_file(file_path: Path, required_provider: str, module_dir: Path):
-    """Validate a single test file in a cloud module using structural AST."""
-    rel_path = file_path.relative_to(module_dir)
+def validate_test_file(
+    tf: Path,
+    classification: str,
+    cloud_provider: Optional[str],
+    module_dir: Path,
+    repo_root: Path,
+):
+    """
+    Validate a single test file using structural AST.
+    Enforces plan-only execution across all modules (cloud and cloud-free).
+    Enforces mock provider boundaries, provider mappings, and alternate module targets.
+    """
+    rel_path = tf.relative_to(module_dir)
     try:
-        content = file_path.read_text(encoding="utf-8")
+        content = tf.read_text(encoding="utf-8")
     except Exception as e:
         raise SafetyViolation(f"Could not read test file '{rel_path}': {e}")
 
-    mock_providers, overrides, runs = parse_tftest_ast(content)
+    mock_providers, mock_provider_aliases, overrides, runs = parse_tftest_ast(content)
 
-    # 1. Independent mock_provider declaration
-    if required_provider not in mock_providers:
-        raise SafetyViolation(
-            f"Per-File Safety Violation: Test file '{rel_path}' does not declare required "
-            f"mock_provider \"{required_provider}\". All cloud test files must independently declare mocks."
-        )
-
-    # 2. Reject real provider overrides / aliases
-    if overrides:
-        for override_type, prov in overrides:
-            raise SafetyViolation(
-                f"Security Violation: Test file '{rel_path}' declares unsafe '{override_type} \"{prov}\"'. "
-                "Real provider overrides and unapproved provider blocks are strictly prohibited."
-            )
-
-    # 3. Enforce per-run explicit command = plan
+    # 1. Enforce non-empty test suite
     if not runs:
         raise SafetyViolation(
             f"Safety Violation: Test file '{rel_path}' does not contain any 'run' blocks."
         )
 
+    # 2. Enforce explicit plan-only execution across ALL modules (cloud and cloud-free)
     for run in runs:
         cmd = run["command"]
         run_name = run["name"]
@@ -715,17 +785,159 @@ def validate_cloud_module_file(file_path: Path, required_provider: str, module_d
             raise SafetyViolation(
                 f"Implicit Apply Violation: In '{rel_path}', run \"{run_name}\" omits 'command'. "
                 "Terraform defaults omitted command to 'apply'. "
-                "All runs in cloud modules must explicitly state 'command = plan'."
+                "All runs in both cloud and cloud-free modules must explicitly state 'command = plan'."
             )
         if cmd.lower() != "plan":
             raise SafetyViolation(
                 f"Execution Safety Violation: In '{rel_path}', run \"{run_name}\" specifies 'command = {cmd}'. "
-                "Non-plan executions are strictly forbidden in cloud modules. Must explicitly specify 'command = plan'."
+                "Non-plan executions are strictly forbidden in CI. Must explicitly specify 'command = plan'."
             )
+
+    # 3. Cloud module specific validations
+    if classification == "cloud":
+        if cloud_provider not in mock_providers:
+            raise SafetyViolation(
+                f"Per-File Safety Violation: Test file '{rel_path}' does not declare required "
+                f"mock_provider \"{cloud_provider}\". All cloud test files must independently declare mocks."
+            )
+
+        if overrides:
+            for override_type, prov, alias in overrides:
+                raise SafetyViolation(
+                    f"Security Violation: Test file '{rel_path}' declares unsafe '{override_type} \"{prov}\"'. "
+                    "Real provider overrides and unapproved provider blocks are strictly prohibited."
+                )
+
+        # Validate run.providers and run.module in cloud tests
+        for run in runs:
+            run_name = run["name"]
+
+            # Validate providers mapping
+            for p_name, target in run["providers"].items():
+                if "." in target:
+                    tgt_prov, tgt_alias = target.split(".", 1)
+                else:
+                    tgt_prov, tgt_alias = target, None
+
+                # Must map strictly to an explicitly declared mock_provider
+                if (tgt_prov, tgt_alias) not in mock_provider_aliases:
+                    raise SafetyViolation(
+                        f"Security Violation: In '{rel_path}', run \"{run_name}\" maps provider \"{p_name}\" "
+                        f"to unapproved or real configuration \"{target}\". "
+                        "Mocked providers cannot be bypassed via aliases."
+                    )
+
+            # Validate alternate module targets
+            if run["module_source"]:
+                source_str = run["module_source"]
+                if not (source_str.startswith("./") or source_str.startswith("../")):
+                    raise SafetyViolation(
+                        f"Security Violation in '{rel_path}': run \"{run_name}\" specifies unapproved "
+                        f"external module target \"{source_str}\". "
+                        "Only local verified module targets within the approved module boundary are permitted."
+                    )
+                target_path = (tf.parent / source_str).resolve()
+                if not target_path.exists() or not target_path.is_dir():
+                    raise SafetyViolation(
+                        f"Security Violation in '{rel_path}': run \"{run_name}\" targets non-existent "
+                        f"module path \"{source_str}\"."
+                    )
+                try:
+                    target_path.relative_to(repo_root)
+                except ValueError:
+                    raise SafetyViolation(
+                        f"Security Violation in '{rel_path}': run \"{run_name}\" targets module outside "
+                        f"repository boundary: \"{source_str}\"."
+                    )
+
+    # 4. Cloud-free module specific validations
+    else:
+        # Reject cloud mocks in cloud-free test files
+        for mp in mock_providers:
+            if mp.lower() not in APPROVED_LOCAL_PROVIDERS:
+                raise SafetyViolation(
+                    f"Cloud-Free Violation in test file '{tf.name}': declared mock_provider \"{mp}\". "
+                    "Cloud-free modules must not require or declare cloud mocks."
+                )
+
+        # Reject unapproved provider blocks in cloud-free test files
+        for override_type, prov, alias in overrides:
+            if prov.lower() not in APPROVED_LOCAL_PROVIDERS:
+                raise SafetyViolation(
+                    f"Cloud-Free Violation in test file '{tf.name}': declared provider \"{prov}\"."
+                )
+
+        # Validate run.providers and run.module in cloud-free tests
+        for run in runs:
+            run_name = run["name"]
+
+            # Reject unapproved providers mappings
+            for p_name, target in run["providers"].items():
+                if "." in target:
+                    tgt_prov, _ = target.split(".", 1)
+                else:
+                    tgt_prov = target
+                if p_name.lower() not in APPROVED_LOCAL_PROVIDERS or tgt_prov.lower() not in APPROVED_LOCAL_PROVIDERS:
+                    raise SafetyViolation(
+                        f"Cloud-Free Violation in '{rel_path}': run \"{run_name}\" defines unapproved "
+                        f"providers mapping for \"{p_name}\"."
+                    )
+
+            # Reject unapproved alternate module targets
+            if run["module_source"]:
+                source_str = run["module_source"]
+                if not (source_str.startswith("./") or source_str.startswith("../")):
+                    raise SafetyViolation(
+                        f"Cloud-Free Violation in '{rel_path}': run \"{run_name}\" specifies unapproved "
+                        f"external module source \"{source_str}\". Only local verified modules are permitted."
+                    )
+                target_path = (tf.parent / source_str).resolve()
+                if not target_path.exists() or not target_path.is_dir():
+                    raise SafetyViolation(
+                        f"Cloud-Free Violation in '{rel_path}': run \"{run_name}\" targets non-existent "
+                        f"module path \"{source_str}\"."
+                    )
+                try:
+                    target_path.relative_to(repo_root)
+                except ValueError:
+                    raise SafetyViolation(
+                        f"Cloud-Free Violation in '{rel_path}': run \"{run_name}\" targets module outside "
+                        f"repository boundary: \"{source_str}\"."
+                    )
+                # Recursively validate target local module as cloud-free
+                validate_cloud_free_module_files(target_path, repo_root)
+
+def validate_cloud_module_files(module_dir: Path):
+    """
+    Validate root-level configuration files in cloud reference modules.
+    Ensures root module does not declare unapproved provider aliases.
+    """
+    tf_files = list(module_dir.glob("*.tf"))
+    for tf_file in tf_files:
+        try:
+            content = tf_file.read_text(encoding="utf-8")
+        except Exception as e:
+            raise SafetyViolation(f"Could not read configuration file '{tf_file.name}': {e}")
+
+        tokens = tokenize_hcl(content)
+        parser = HclParser(tokens)
+        items = parser.parse()
+
+        for item in items:
+            if isinstance(item, HclBlock) and item.block_type == "provider":
+                attrs = item.get_attributes()
+                if "alias" in attrs:
+                    alias_val = attrs["alias"]
+                    raise SafetyViolation(
+                        f"Security Violation in '{tf_file.name}': declares unapproved provider alias \"{alias_val}\". "
+                        "Real provider aliases in cloud reference modules are strictly prohibited to prevent mock bypass."
+                    )
 
 def inspect_tf_hcl_file(tf_file: Path, module_dir: Path) -> List[str]:
     """
     Parse and validate a .tf HCL configuration file for cloud-free invariant.
+    Enforces strict provider allowlisting, provisioner prevention, resource
+    containment, and module source verification.
     Returns any local module source paths discovered for recursive validation.
     """
     rel_path = tf_file.relative_to(module_dir)
@@ -749,12 +961,25 @@ def inspect_tf_hcl_file(tf_file: Path, module_dir: Path) -> List[str]:
             if not item.labels:
                 raise SafetyViolation(f"Malformed resource declaration in '{rel_path}' at line {item.line}")
             rtype = item.labels[0].lower()
+            rname = item.labels[1] if len(item.labels) > 1 else "unnamed"
+
+            # Check resource type allowlist
             is_local = any(rtype == prefix or rtype.startswith(prefix) for prefix in ALLOWED_LOCAL_RESOURCE_PREFIXES)
             if not is_local:
                 raise SafetyViolation(
                     f"Cloud-Free Violation in '{rel_path}': declares non-local resource type \"{rtype}\". "
                     "Cloud-free modules are restricted to demonstrably local resources."
                 )
+
+            # Prevent provisioner execution (local-exec, remote-exec, file)
+            for nested in item.body:
+                if isinstance(nested, HclBlock) and nested.block_type == "provisioner":
+                    prov_type = nested.labels[0] if nested.labels else "unknown"
+                    raise SafetyViolation(
+                        f"Provisioner Security Violation in '{rel_path}': resource \"{rtype}.{rname}\" defines "
+                        f"provisioner \"{prov_type}\". "
+                        "Provisioners (local-exec, remote-exec, file) are strictly forbidden in CI modules."
+                    )
 
         # 2. Data source declarations: data "<type>" "<name>"
         elif item.block_type == "data":
@@ -772,10 +997,10 @@ def inspect_tf_hcl_file(tf_file: Path, module_dir: Path) -> List[str]:
         # 3. Provider blocks: provider "<name>" { ... }
         elif item.block_type == "provider":
             prov_name = item.labels[0].lower() if item.labels else "unknown"
-            if prov_name in KNOWN_CLOUD_PROVIDERS:
+            if prov_name not in APPROVED_LOCAL_PROVIDERS:
                 raise SafetyViolation(
-                    f"Cloud-Free Violation in '{rel_path}': declares cloud provider \"{prov_name}\". "
-                    "Cloud-free modules must not declare cloud providers."
+                    f"Cloud-Free Violation in '{rel_path}': declares unapproved provider \"{prov_name}\". "
+                    f"Cloud-free modules are restricted to approved local providers: {sorted(APPROVED_LOCAL_PROVIDERS)}."
                 )
 
         # 4. Terraform block: required_providers { ... }
@@ -787,29 +1012,31 @@ def inspect_tf_hcl_file(tf_file: Path, module_dir: Path) -> List[str]:
                         if isinstance(attr.value, list):
                             for sub_item in attr.value:
                                 if isinstance(sub_item, HclAttribute) and sub_item.name == "source":
-                                    source_val = str(sub_item.value).lower()
-                                    for cloud in KNOWN_CLOUD_PROVIDERS:
-                                        if f"/{cloud}" in source_val or source_val == cloud:
-                                            raise SafetyViolation(
-                                                f"Cloud-Free Violation in '{rel_path}': requires cloud provider source \"{sub_item.value}\"."
-                                            )
-                        if prov_key in KNOWN_CLOUD_PROVIDERS:
+                                    source_val = str(sub_item.value).lower().strip('"')
+                                    if source_val not in APPROVED_LOCAL_PROVIDER_SOURCES:
+                                        raise SafetyViolation(
+                                            f"Cloud-Free Violation in '{rel_path}': requires unapproved provider source \"{sub_item.value}\". "
+                                            f"Cloud-free modules are restricted to approved local providers: {sorted(APPROVED_LOCAL_PROVIDER_SOURCES)}."
+                                        )
+                        if prov_key not in APPROVED_LOCAL_PROVIDERS:
                             raise SafetyViolation(
-                                f"Cloud-Free Violation in '{rel_path}': declares cloud provider \"{prov_key}\" in required_providers."
+                                f"Cloud-Free Violation in '{rel_path}': declares unapproved provider \"{prov_key}\" in required_providers. "
+                                f"Cloud-free modules are restricted to approved local providers: {sorted(APPROVED_LOCAL_PROVIDERS)}."
                             )
                     elif isinstance(attr, HclBlock):
                         prov_key = attr.block_type.lower()
                         attrs = attr.get_attributes()
                         if "source" in attrs:
-                            source_val = str(attrs["source"]).lower()
-                            for cloud in KNOWN_CLOUD_PROVIDERS:
-                                if f"/{cloud}" in source_val or source_val == cloud:
-                                    raise SafetyViolation(
-                                        f"Cloud-Free Violation in '{rel_path}': requires cloud provider source \"{attrs['source']}\"."
-                                    )
-                        if prov_key in KNOWN_CLOUD_PROVIDERS:
+                            source_val = str(attrs["source"]).lower().strip('"')
+                            if source_val not in APPROVED_LOCAL_PROVIDER_SOURCES:
+                                raise SafetyViolation(
+                                    f"Cloud-Free Violation in '{rel_path}': requires unapproved provider source \"{attrs['source']}\". "
+                                    f"Cloud-free modules are restricted to approved local providers: {sorted(APPROVED_LOCAL_PROVIDER_SOURCES)}."
+                                )
+                        if prov_key not in APPROVED_LOCAL_PROVIDERS:
                             raise SafetyViolation(
-                                f"Cloud-Free Violation in '{rel_path}': declares cloud provider \"{prov_key}\" in required_providers."
+                                f"Cloud-Free Violation in '{rel_path}': declares unapproved provider \"{prov_key}\" in required_providers. "
+                                f"Cloud-free modules are restricted to approved local providers: {sorted(APPROVED_LOCAL_PROVIDERS)}."
                             )
 
         # 5. Module blocks: module "<name>" { source = "..." }
@@ -834,6 +1061,8 @@ def inspect_tf_hcl_file(tf_file: Path, module_dir: Path) -> List[str]:
 def inspect_tf_json_file(json_file: Path, module_dir: Path) -> List[str]:
     """
     Parse and validate a .tf.json configuration file for cloud-free invariant.
+    Enforces strict provider allowlisting, provisioner prevention, resource
+    containment, and module source verification.
     Returns any local module source paths discovered for recursive validation.
     """
     rel_path = json_file.relative_to(module_dir)
@@ -851,7 +1080,7 @@ def inspect_tf_json_file(json_file: Path, module_dir: Path) -> List[str]:
     # 1. Resources: "resource": { "<type>": { "<name>": { ... } } }
     resource_section = data.get("resource", {})
     if isinstance(resource_section, dict):
-        for rtype in resource_section.keys():
+        for rtype, instances in resource_section.items():
             rtype_lower = rtype.lower()
             is_local = any(rtype_lower == prefix or rtype_lower.startswith(prefix) for prefix in ALLOWED_LOCAL_RESOURCE_PREFIXES)
             if not is_local:
@@ -859,10 +1088,17 @@ def inspect_tf_json_file(json_file: Path, module_dir: Path) -> List[str]:
                     f"Cloud-Free Violation in '{rel_path}': declares non-local resource type \"{rtype}\". "
                     "Cloud-free modules are restricted to demonstrably local resources."
                 )
+            if isinstance(instances, dict):
+                for rname, inst_config in instances.items():
+                    if isinstance(inst_config, dict) and "provisioner" in inst_config:
+                        raise SafetyViolation(
+                            f"Provisioner Security Violation in '{rel_path}': resource \"{rtype}.{rname}\" defines provisioner. "
+                            "Provisioners (local-exec, remote-exec, file) are strictly forbidden in CI modules."
+                        )
     elif isinstance(resource_section, list):
         for entry in resource_section:
             if isinstance(entry, dict):
-                for rtype in entry.keys():
+                for rtype, instances in entry.items():
                     rtype_lower = rtype.lower()
                     is_local = any(rtype_lower == prefix or rtype_lower.startswith(prefix) for prefix in ALLOWED_LOCAL_RESOURCE_PREFIXES)
                     if not is_local:
@@ -870,6 +1106,13 @@ def inspect_tf_json_file(json_file: Path, module_dir: Path) -> List[str]:
                             f"Cloud-Free Violation in '{rel_path}': declares non-local resource type \"{rtype}\". "
                             "Cloud-free modules are restricted to demonstrably local resources."
                         )
+                    if isinstance(instances, dict):
+                        for rname, inst_config in instances.items():
+                            if isinstance(inst_config, dict) and "provisioner" in inst_config:
+                                raise SafetyViolation(
+                                    f"Provisioner Security Violation in '{rel_path}': resource \"{rtype}.{rname}\" defines provisioner. "
+                                    "Provisioners (local-exec, remote-exec, file) are strictly forbidden in CI modules."
+                                )
 
     # 2. Data sources: "data": { "<type>": { "<name>": { ... } } }
     data_section = data.get("data", {})
@@ -907,10 +1150,10 @@ def inspect_tf_json_file(json_file: Path, module_dir: Path) -> List[str]:
                 providers_to_check.extend(item.keys())
 
     for prov in providers_to_check:
-        if prov.lower() in KNOWN_CLOUD_PROVIDERS:
+        if prov.lower() not in APPROVED_LOCAL_PROVIDERS:
             raise SafetyViolation(
-                f"Cloud-Free Violation in '{rel_path}': declares cloud provider \"{prov}\". "
-                "Cloud-free modules must not declare cloud providers."
+                f"Cloud-Free Violation in '{rel_path}': declares unapproved provider \"{prov}\". "
+                f"Cloud-free modules are restricted to approved local providers: {sorted(APPROVED_LOCAL_PROVIDERS)}."
             )
 
     # 4. Terraform block: required_providers
@@ -922,16 +1165,16 @@ def inspect_tf_json_file(json_file: Path, module_dir: Path) -> List[str]:
             if isinstance(req_provs, dict):
                 for prov_name, prov_spec in req_provs.items():
                     if isinstance(prov_spec, dict):
-                        source = prov_spec.get("source", "")
-                        source_lower = source.lower()
-                        for cloud in KNOWN_CLOUD_PROVIDERS:
-                            if f"/{cloud}" in source_lower or source_lower == cloud:
-                                raise SafetyViolation(
-                                    f"Cloud-Free Violation in '{rel_path}': requires cloud provider source \"{source}\"."
-                                )
-                    if prov_name.lower() in KNOWN_CLOUD_PROVIDERS:
+                        source = str(prov_spec.get("source", "")).lower().strip('"')
+                        if source and source not in APPROVED_LOCAL_PROVIDER_SOURCES:
+                            raise SafetyViolation(
+                                f"Cloud-Free Violation in '{rel_path}': requires unapproved provider source \"{prov_spec.get('source')}\". "
+                                f"Cloud-free modules are restricted to approved local providers: {sorted(APPROVED_LOCAL_PROVIDER_SOURCES)}."
+                            )
+                    if prov_name.lower() not in APPROVED_LOCAL_PROVIDERS:
                         raise SafetyViolation(
-                            f"Cloud-Free Violation in '{rel_path}': declares cloud provider \"{prov_name}\" in required_providers."
+                            f"Cloud-Free Violation in '{rel_path}': declares unapproved provider \"{prov_name}\" in required_providers. "
+                            f"Cloud-free modules are restricted to approved local providers: {sorted(APPROVED_LOCAL_PROVIDERS)}."
                         )
 
     # 5. Modules: "module": { "vpc": { "source": "..." } }
@@ -954,7 +1197,7 @@ def inspect_tf_json_file(json_file: Path, module_dir: Path) -> List[str]:
 
     return discovered_local_modules
 
-def validate_cloud_free_module_files(module_dir: Path):
+def validate_cloud_free_module_files(module_dir: Path, repo_root: Path):
     """
     Validate cloud-free module configuration files (*.tf and *.tf.json),
     including nested submodules and referenced local modules.
@@ -972,6 +1215,11 @@ def validate_cloud_free_module_files(module_dir: Path):
 
         if not curr_dir.exists() or not curr_dir.is_dir():
             raise SafetyViolation(f"Referenced module directory does not exist: '{curr_dir}'")
+
+        try:
+            curr_dir.relative_to(repo_root)
+        except ValueError:
+            raise SafetyViolation(f"Referenced module directory '{curr_dir}' resolves outside repository root '{repo_root}'")
 
         ignored_names = {".git", ".terraform", ".venv", "__pycache__", "node_modules"}
         dir_files = []
@@ -1002,15 +1250,20 @@ def validate_cloud_free_module_files(module_dir: Path):
                 if target_path not in visited_dirs:
                     dirs_to_visit.append(target_path)
 
-def validate_module(module_path_str: str, explicit_mode: Optional[str] = None) -> List[str]:
+def validate_module(
+    module_path_str: str,
+    explicit_mode: Optional[str] = None,
+    repo_root: Optional[Path] = None,
+) -> List[str]:
     """Main validation orchestration for a module directory."""
     check_credentials_isolation()
 
+    resolved_repo_root = (repo_root or REPO_ROOT).resolve()
     module_dir = Path(module_path_str).resolve()
     if not module_dir.exists() or not module_dir.is_dir():
         raise SafetyViolation(f"Module directory does not exist: {module_path_str}")
 
-    classification, cloud_provider = classify_module(module_dir, explicit_mode)
+    classification, cloud_provider = classify_module(module_dir, explicit_mode, resolved_repo_root)
 
     # 1. Discover all test files
     test_files = find_all_test_files(module_dir)
@@ -1021,34 +1274,16 @@ def validate_module(module_path_str: str, explicit_mode: Optional[str] = None) -
     for tf in test_files:
         print(f"  - {tf.relative_to(module_dir)}")
 
-    # 2. Validate configuration and test files
+    # 2. Validate configuration files
     if classification == "cloud":
-        print(f"Validating cloud module against required mock provider: '{cloud_provider}'...")
-        for tf in test_files:
-            validate_cloud_module_file(tf, cloud_provider, module_dir)
-            print(f"  [PASS] {tf.relative_to(module_dir)} (valid mock_provider, explicit plan runs)")
+        validate_cloud_module_files(module_dir)
     else:
-        print("Validating cloud-free module (zero cloud providers / local resources only)...")
-        validate_cloud_free_module_files(module_dir)
-        for tf in test_files:
-            try:
-                content = tf.read_text(encoding="utf-8")
-            except Exception as e:
-                raise SafetyViolation(f"Could not read test file '{tf.relative_to(module_dir)}': {e}")
+        validate_cloud_free_module_files(module_dir, resolved_repo_root)
 
-            mock_provs, overrides, runs = parse_tftest_ast(content)
-            for mp in mock_provs:
-                if mp.lower() in KNOWN_CLOUD_PROVIDERS:
-                    raise SafetyViolation(
-                        f"Cloud-Free Violation in test file '{tf.name}': declared mock_provider \"{mp}\". "
-                        "Cloud-free modules must not require or declare cloud mocks."
-                    )
-            for override_type, prov in overrides:
-                if prov.lower() in KNOWN_CLOUD_PROVIDERS:
-                    raise SafetyViolation(
-                        f"Cloud-Free Violation in test file '{tf.name}': declared provider \"{prov}\"."
-                    )
-            print(f"  [PASS] {tf.relative_to(module_dir)} (cloud-free verified)")
+    # 3. Validate test files (enforcing plan-only execution across all modules)
+    for tf in test_files:
+        validate_test_file(tf, classification, cloud_provider, module_dir, resolved_repo_root)
+        print(f"  [PASS] {tf.relative_to(module_dir)} (validated for {classification})")
 
     print(f"Pre-flight safety validation SUCCESSFUL for {module_dir.name}.")
     return [str(p) for p in test_files]
@@ -1057,11 +1292,14 @@ def main():
     parser = argparse.ArgumentParser(description="InfraFlow Terraform Pre-Flight Safety Validator")
     parser.add_argument("--module", required=True, help="Path to Terraform module root")
     parser.add_argument("--mode", default=None, choices=["cloud_free", "aws", "azurerm", "google"],
-                        help="Optional explicit classification mode for non-standard paths")
+                        help="Optional explicit classification mode")
+    parser.add_argument("--repo-root", default=None, help="Optional repository root path override")
     args = parser.parse_args()
 
+    repo_root = Path(args.repo_root).resolve() if args.repo_root else None
+
     try:
-        validated_files = validate_module(args.module, explicit_mode=args.mode)
+        validated_files = validate_module(args.module, explicit_mode=args.mode, repo_root=repo_root)
         sys.exit(0)
     except SafetyViolation as e:
         print(f"::error::{e}", file=sys.stderr)
