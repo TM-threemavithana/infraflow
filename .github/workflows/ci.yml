@@ -19,6 +19,7 @@ jobs:
   lint-workflows:
     name: "Lint & Audit GitHub Actions Workflows"
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -34,7 +35,7 @@ jobs:
           ACTIONLINT_VER="1.7.7"
           EXPECTED_SHA="023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757"
 
-          curl -sSL -o actionlint.tar.gz "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VER}/actionlint_${ACTIONLINT_VER}_linux_amd64.tar.gz"
+          curl -sSfL -o actionlint.tar.gz "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VER}/actionlint_${ACTIONLINT_VER}_linux_amd64.tar.gz"
           echo "${EXPECTED_SHA}  actionlint.tar.gz" | sha256sum -c -
 
           tar -xzf actionlint.tar.gz actionlint
@@ -52,7 +53,7 @@ jobs:
           ZIZMOR_VER="1.32.0"
           ZIZMOR_SHA="bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b"
 
-          curl -sSL -o zizmor.tar.gz "https://github.com/woodruffw/zizmor/releases/download/v${ZIZMOR_VER}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          curl -sSfL -o zizmor.tar.gz "https://github.com/woodruffw/zizmor/releases/download/v${ZIZMOR_VER}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
           echo "${ZIZMOR_SHA}  zizmor.tar.gz" | sha256sum -c -
 
           tar -xzf zizmor.tar.gz zizmor
@@ -62,6 +63,360 @@ jobs:
           echo "::group::Executing zizmor"
           ./zizmor -c .zizmor.yml --min-severity medium .github/workflows
           echo "::endgroup::"
+
+  python-tests:
+    name: "Python Test Suite (Python ${{ matrix.python-version }})"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      TERRAFORM_VERSION: "1.6.6"
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - name: "Checkout Platform Source Code"
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: "Setup Python Environment (${{ matrix.python-version }})"
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: "Setup Local Test Fixture Paths"
+        run: |
+          set -euo pipefail
+          echo "::group::Configuring Local Fixture Paths for Integration Tests"
+          sudo mkdir -p /home/tharuka/projects
+          sudo cp -r "${GITHUB_WORKSPACE}/fixtures/consumers/networking" /home/tharuka/projects/infraflow-consumer-networking
+          sudo cp -r "${GITHUB_WORKSPACE}/fixtures/consumers/application" /home/tharuka/projects/infraflow-consumer-application
+          sudo cp -r "${GITHUB_WORKSPACE}/fixtures/consumers/data-platform" /home/tharuka/projects/infraflow-consumer-data-platform
+          sudo cp -r "${GITHUB_WORKSPACE}/fixtures/consumers/networking" /home/tharuka/projects/consumer-networking
+          sudo cp -r "${GITHUB_WORKSPACE}/fixtures/consumers/application" /home/tharuka/projects/consumer-application
+          sudo cp -r "${GITHUB_WORKSPACE}/fixtures/consumers/data-platform" /home/tharuka/projects/consumer-data-platform
+          sudo chown -R "$(id -u):$(id -g)" /home/tharuka/projects
+          echo "::endgroup::"
+
+      - name: "Setup HashiCorp Terraform (${{ env.TERRAFORM_VERSION }})"
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: "Install & Verify OPA Binary (SHA256 Verified)"
+        run: |
+          set -euo pipefail
+          echo "::group::Downloading and verifying OPA v1.22.4"
+          OPA_VER="1.22.4"
+          OPA_SHA="b76461cf4db0f77946ef557d727a1da5d7a22ba930844678c9be0bebd2c9d0f6"
+          curl -sSfL -o /tmp/opa "https://github.com/open-policy-agent/opa/releases/download/v${OPA_VER}/opa_linux_amd64"
+          echo "${OPA_SHA}  /tmp/opa" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          mv /tmp/opa "${RUNNER_TEMP}/bin/opa"
+          chmod +x "${RUNNER_TEMP}/bin/opa"
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+          echo "::endgroup::"
+
+      - name: "Install & Verify Conftest Binary (SHA256 Verified)"
+        run: |
+          set -euo pipefail
+          echo "::group::Downloading and verifying Conftest v0.71.1"
+          CONFTEST_VER="0.71.1"
+          CONFTEST_SHA="c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985"
+          curl -sSfL -o /tmp/conftest.tar.gz "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VER}/conftest_${CONFTEST_VER}_Linux_x86_64.tar.gz"
+          echo "${CONFTEST_SHA}  /tmp/conftest.tar.gz" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          tar -xzf /tmp/conftest.tar.gz -C "${RUNNER_TEMP}/bin" conftest
+          chmod +x "${RUNNER_TEMP}/bin/conftest"
+          rm -f /tmp/conftest.tar.gz
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+          echo "::endgroup::"
+
+      - name: "Install & Verify TFLint Binary (SHA256 Verified)"
+        run: |
+          set -euo pipefail
+          echo "::group::Downloading and verifying TFLint v0.55.0"
+          TFLINT_VER="0.55.0"
+          TFLINT_SHA="a2baead74dfcbcb4fade8ba6e1a7dd29b090edec2b8c6594c1e047d6a6487363"
+          curl -sSfL -o /tmp/tflint.zip "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VER}/tflint_linux_amd64.zip"
+          echo "${TFLINT_SHA}  /tmp/tflint.zip" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          unzip -q -o /tmp/tflint.zip -d "${RUNNER_TEMP}/bin"
+          chmod +x "${RUNNER_TEMP}/bin/tflint"
+          rm -f /tmp/tflint.zip
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+          echo "::endgroup::"
+
+      - name: "Install & Verify Actionlint Binary (SHA256 Verified)"
+        run: |
+          set -euo pipefail
+          echo "::group::Downloading and verifying Actionlint v1.7.7"
+          ACTIONLINT_VER="1.7.7"
+          EXPECTED_SHA="023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757"
+          curl -sSfL -o /tmp/actionlint.tar.gz "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VER}/actionlint_${ACTIONLINT_VER}_linux_amd64.tar.gz"
+          echo "${EXPECTED_SHA}  /tmp/actionlint.tar.gz" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          tar -xzf /tmp/actionlint.tar.gz -C "${RUNNER_TEMP}/bin" actionlint
+          chmod +x "${RUNNER_TEMP}/bin/actionlint"
+          rm -f /tmp/actionlint.tar.gz
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+          echo "::endgroup::"
+
+      - name: "Install & Verify Zizmor Binary (SHA256 Verified)"
+        run: |
+          set -euo pipefail
+          echo "::group::Downloading and verifying Zizmor v1.32.0"
+          ZIZMOR_VER="1.32.0"
+          ZIZMOR_SHA="bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b"
+          curl -sSfL -o /tmp/zizmor.tar.gz "https://github.com/woodruffw/zizmor/releases/download/v${ZIZMOR_VER}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${ZIZMOR_SHA}  /tmp/zizmor.tar.gz" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          tar -xzf /tmp/zizmor.tar.gz -C "${RUNNER_TEMP}/bin" zizmor
+          chmod +x "${RUNNER_TEMP}/bin/zizmor"
+          rm -f /tmp/zizmor.tar.gz
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+          echo "::endgroup::"
+
+      - name: "Install Dependencies"
+        run: |
+          set -euo pipefail
+          echo "::group::Installing Core Test Dependencies"
+          python3 -m pip install --upgrade pip
+          python3 -m pip install pyyaml cryptography
+          echo "::endgroup::"
+
+      - name: "Execute Precision Unit Test Suite"
+        run: |
+          set -euo pipefail
+          echo "::group::Running Python Unittest Suite with Precision Accounting"
+          python3 scripts/run-python-tests.py \
+            --tests-dir tests \
+            --reports-dir reports \
+            --python-version "${{ matrix.python-version }}"
+          echo "::endgroup::"
+
+      - name: "Upload Python Test Artifacts"
+        if: always()
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: "python-test-evidence-${{ matrix.python-version }}"
+          path: |
+            reports/python-test-*.log
+            reports/python-test-report-*.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  rego-policy-tests:
+    name: "Rego Policy & Compliance Test Suite"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: "Checkout Platform Source Code"
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: "Install & Verify OPA Binary (SHA256 Verified)"
+        run: |
+          set -euo pipefail
+          echo "::group::Downloading and verifying OPA v1.22.4"
+          OPA_VER="1.22.4"
+          OPA_SHA="b76461cf4db0f77946ef557d727a1da5d7a22ba930844678c9be0bebd2c9d0f6"
+          curl -sSfL -o opa "https://github.com/open-policy-agent/opa/releases/download/v${OPA_VER}/opa_linux_amd64"
+          echo "${OPA_SHA}  opa" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          mv opa "${RUNNER_TEMP}/bin/opa"
+          chmod +x "${RUNNER_TEMP}/bin/opa"
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+          echo "::endgroup::"
+
+      - name: "Install & Verify Conftest Binary (SHA256 Verified)"
+        run: |
+          set -euo pipefail
+          echo "::group::Downloading and verifying Conftest v0.71.1"
+          CONFTEST_VER="0.71.1"
+          CONFTEST_SHA="c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985"
+          curl -sSfL -o conftest.tar.gz "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VER}/conftest_${CONFTEST_VER}_Linux_x86_64.tar.gz"
+          echo "${CONFTEST_SHA}  conftest.tar.gz" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          tar -xzf conftest.tar.gz -C "${RUNNER_TEMP}/bin" conftest
+          chmod +x "${RUNNER_TEMP}/bin/conftest"
+          echo "::endgroup::"
+
+      - name: "Execute OPA Native Policy Tests (--fail-on-empty)"
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          echo "::group::Executing opa test policies/ -v --fail-on-empty"
+          opa test policies/ -v --fail-on-empty 2>&1 | tee reports/opa-test.log
+          echo "::endgroup::"
+
+      - name: "Execute Conftest Policy Verification"
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          echo "::group::Executing conftest verify --policy policies"
+
+          set +e
+          conftest verify --policy policies 2>&1 | tee reports/conftest-verify.log
+          CONFTEST_EC=$?
+          set -e
+
+          if [ "${CONFTEST_EC}" -ne 0 ]; then
+            echo "::error::Conftest verification command exited with non-zero code ${CONFTEST_EC}"
+            exit "${CONFTEST_EC}"
+          fi
+
+          python3 - << 'EOF'
+          import sys, re
+
+          with open("reports/conftest-verify.log", "r", encoding="utf-8") as f:
+              content = f.read()
+
+          match = re.search(r'(\d+)\s+tests,\s*(\d+)\s+passed,\s*(\d+)\s+warnings,\s*(\d+)\s+failures,\s*(\d+)\s+exceptions,\s*(\d+)\s+skipped', content)
+          if not match:
+              print("::error::Could not parse Conftest summary output")
+              sys.exit(1)
+
+          tests, passed, warnings, failures, exceptions, skipped = [int(x) for x in match.groups()]
+          print(f"Conftest Summary: {tests} tests, {passed} passed, {warnings} warnings, {failures} failures, {exceptions} exceptions, {skipped} skipped")
+
+          if tests <= 0:
+              print("::error::Conftest verified 0 tests (fail-on-empty)")
+              sys.exit(1)
+
+          if failures > 0 or exceptions > 0:
+              print(f"::error::Conftest reported {failures} failures and {exceptions} exceptions")
+              sys.exit(1)
+
+          if skipped > 0:
+              print(f"::error::Conftest reported {skipped} unexpected skipped tests")
+              sys.exit(1)
+
+          if passed != tests:
+              print(f"::error::Conftest passed count ({passed}) != total tests ({tests})")
+              sys.exit(1)
+
+          print(f"All {passed} policy tests verified successfully by Conftest with 0 skips and 0 errors.")
+          EOF
+
+          echo "::endgroup::"
+
+      - name: "Upload Rego Test Artifacts"
+        if: always()
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: "rego-policy-evidence"
+          path: |
+            reports/opa-test.log
+            reports/conftest-verify.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  terraform-modules:
+    name: "Terraform Module Quality Checks (${{ matrix.name }})"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - module: "examples/cloud-free-module"
+            name: "cloud-free-module"
+          - module: "examples/aws-reference-module"
+            name: "aws-reference-module"
+          - module: "examples/azure-reference-module"
+            name: "azure-reference-module"
+          - module: "examples/gcp-reference-module"
+            name: "gcp-reference-module"
+          - module: "templates/consumer-repository/terraform"
+            name: "consumer-repository-terraform"
+    steps:
+      - name: "Checkout Platform Source Code"
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: "Setup Terraform CLI (1.10.4)"
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: "1.10.4"
+          terraform_wrapper: false
+
+      - name: "Execute Pre-Flight Cloud-Free Safety Check"
+        env:
+          MODULE_DIR: ${{ matrix.module }}
+        run: |
+          set -euo pipefail
+          echo "::group::Pre-Flight Cloud-Free Safety Validation (${MODULE_DIR})"
+          python3 scripts/validate-terraform-safety.py --module "${MODULE_DIR}"
+          echo "::endgroup::"
+
+      - name: "Execute Module Verification & Native Tests"
+        env:
+          MODULE_DIR: ${{ matrix.module }}
+          MODULE_NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+
+          echo "::group::Terraform Format Check (${MODULE_DIR})"
+          terraform -chdir="${MODULE_DIR}" fmt -check -diff 2>&1 | tee "reports/terraform-fmt-${MODULE_NAME}.log"
+          echo "::endgroup::"
+
+          echo "::group::Terraform Init (${MODULE_DIR})"
+          terraform -chdir="${MODULE_DIR}" init -backend=false 2>&1 | tee "reports/terraform-init-${MODULE_NAME}.log"
+          echo "::endgroup::"
+
+          echo "::group::Terraform Validate (${MODULE_DIR})"
+          terraform -chdir="${MODULE_DIR}" validate 2>&1 | tee "reports/terraform-validate-${MODULE_NAME}.log"
+          echo "::endgroup::"
+
+          echo "::group::Terraform Native Tests (${MODULE_DIR})"
+          set +e
+          terraform -chdir="${MODULE_DIR}" test -no-color 2>&1 | tee "reports/terraform-test-${MODULE_NAME}.log"
+          TEST_EC=$?
+          set -e
+
+          if [ "${TEST_EC}" -ne 0 ]; then
+            echo "::error::Terraform test failed with exit code ${TEST_EC}"
+            exit "${TEST_EC}"
+          fi
+
+          if grep -E '\b(skip|skipped)\b' "reports/terraform-test-${MODULE_NAME}.log" >/dev/null 2>&1; then
+            echo "::error::Terraform module contained unexpected skipped tests in ${MODULE_DIR}"
+            exit 1
+          fi
+
+          TEST_LINE=$(grep -E '(Success!|Failure!|Error:)' "reports/terraform-test-${MODULE_NAME}.log" | tail -n 1 || true)
+          echo "Result line: ${TEST_LINE}"
+
+          PASSED=$(echo "${TEST_LINE}" | sed -n 's/.*Success! \([0-9]\+\) passed, 0 failed.*/\1/p')
+          if [ -z "${PASSED}" ] || [ "${PASSED}" -le 0 ]; then
+            echo "::error::Terraform module executed 0 tests or tests failed in ${MODULE_DIR}!"
+            exit 1
+          fi
+
+          echo "Verified ${PASSED} passed Terraform tests with 0 failures and 0 skips in ${MODULE_DIR}."
+          echo "::endgroup::"
+
+      - name: "Upload Terraform Test Artifacts"
+        if: always()
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: "terraform-evidence-${{ matrix.name }}"
+          path: |
+            reports/terraform-*-${{ matrix.name }}.log
+          if-no-files-found: warn
+          retention-days: 14
 
   security-cloud-free-example:
     name: "Self-Test Reusable Security (Cloud-Free Example)"
@@ -182,3 +537,65 @@ jobs:
             reports/OPERATIONAL-MATURITY-SUMMARY.md
           if-no-files-found: warn
           retention-days: 30
+
+  required-quality-gate:
+    name: "InfraFlow Required Quality Gate"
+    if: always()
+    needs:
+      - lint-workflows
+      - python-tests
+      - rego-policy-tests
+      - terraform-modules
+      - security-cloud-free-example
+      - validate-cloud-free-example
+      - operational-maturity-verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: "Evaluate Upstream Quality Gates"
+        env:
+          LINT_RESULT: ${{ needs.lint-workflows.result }}
+          PYTHON_RESULT: ${{ needs.python-tests.result }}
+          REGO_RESULT: ${{ needs.rego-policy-tests.result }}
+          TF_MODULES_RESULT: ${{ needs.terraform-modules.result }}
+          SEC_EXAMPLE_RESULT: ${{ needs.security-cloud-free-example.result }}
+          VAL_EXAMPLE_RESULT: ${{ needs.validate-cloud-free-example.result }}
+          OPS_MATURITY_RESULT: ${{ needs.operational-maturity-verification.result }}
+        run: |
+          set -euo pipefail
+          echo "=========================================================="
+          echo "InfraFlow Aggregate Quality Gate Evaluation"
+          echo "=========================================================="
+          echo "Workflow Linting (lint-workflows):                   ${LINT_RESULT}"
+          echo "Python Test Suite (python-tests):                     ${PYTHON_RESULT}"
+          echo "Rego Policy Suite (rego-policy-tests):                ${REGO_RESULT}"
+          echo "Terraform Module Suite (terraform-modules):           ${TF_MODULES_RESULT}"
+          echo "Reusable Security Self-Test (security-cloud-free):    ${SEC_EXAMPLE_RESULT}"
+          echo "Reusable Validate Self-Test (validate-cloud-free):    ${VAL_EXAMPLE_RESULT}"
+          echo "Operational Maturity (ops-maturity-verification):     ${OPS_MATURITY_RESULT}"
+          echo "=========================================================="
+
+          FAILED=0
+          for gate in "lint-workflows:${LINT_RESULT}" \
+                      "python-tests:${PYTHON_RESULT}" \
+                      "rego-policy-tests:${REGO_RESULT}" \
+                      "terraform-modules:${TF_MODULES_RESULT}" \
+                      "security-cloud-free-example:${SEC_EXAMPLE_RESULT}" \
+                      "validate-cloud-free-example:${VAL_EXAMPLE_RESULT}" \
+                      "operational-maturity-verification:${OPS_MATURITY_RESULT}"; do
+            name="${gate%%:*}"
+            res="${gate##*:}"
+            if [ "${res}" != "success" ]; then
+              echo "::error::Quality Gate '${name}' failed or was skipped with status: '${res}'"
+              FAILED=1
+            fi
+          done
+
+          if [ "${FAILED}" -ne 0 ]; then
+            echo "::error::One or more mandatory quality gates did not succeed. InfraFlow CI failed-closed."
+            exit 1
+          fi
+
+          echo "All 7 mandatory quality gates passed successfully. Aggregate status: SUCCESS."
