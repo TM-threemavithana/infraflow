@@ -69,6 +69,16 @@ from infraflow.locking import (
     ResourceIdentityError,
     SecurityViolationError,
 )
+from infraflow.resources import (
+    is_source_checkout,
+    get_source_repo_root,
+    get_scripts_dir as res_get_scripts_dir,
+    get_policies_dir as res_get_policies_dir,
+    get_templates_dir as res_get_templates_dir,
+    get_manifest_path as res_get_manifest_path,
+    get_default_lock_dir,
+    load_packaged_script,
+)
 
 
 # ==============================================================================
@@ -83,18 +93,20 @@ def get_repo_root() -> Path:
         if p.is_dir():
             return p
 
-    # 2. Package source root (editable install or source tree checkout)
-    source_root = Path(__file__).resolve().parent.parent
-    if (source_root / "scripts" / "simulate-drift.py").is_file():
-        return source_root
+    # 2. Package source root (source tree checkout)
+    if is_source_checkout():
+        return get_source_repo_root()
 
     # 3. Current working directory if in platform root
     cwd = Path.cwd().resolve()
     if (cwd / "scripts" / "simulate-drift.py").is_file():
         return cwd
 
-    # 4. Fallback to package parent directory
-    return source_root
+    # 4. Fallback in standalone mode: return runtime resources root or package parent
+    try:
+        return res_get_scripts_dir().parent
+    except Exception:
+        return Path(__file__).resolve().parent.parent
 
 
 def get_scripts_dir() -> Path:
@@ -103,7 +115,7 @@ def get_scripts_dir() -> Path:
         p = Path(os.environ["INFRAFLOW_SCRIPTS_DIR"]).resolve()
         if p.is_dir():
             return p
-    return get_repo_root() / "scripts"
+    return res_get_scripts_dir()
 
 
 def get_policies_dir() -> Path:
@@ -112,7 +124,7 @@ def get_policies_dir() -> Path:
         p = Path(os.environ["INFRAFLOW_POLICIES_DIR"]).resolve()
         if p.is_dir():
             return p
-    return get_repo_root() / "policies"
+    return res_get_policies_dir()
 
 
 # Module-level path bindings (lazy-initialized / resolved)
@@ -553,18 +565,7 @@ def get_environment_with_local_bin() -> Dict[str, str]:
 
 def load_script_module(module_name: str, script_name: str):
     """Loads an existing platform script dynamically via importlib."""
-    scripts_dir = get_scripts_dir()
-    script_path = scripts_dir / script_name
-    if not script_path.is_file():
-        raise FileNotFoundError(f"Underlying platform script not found: {script_path}")
-
-    spec = importlib.util.spec_from_file_location(module_name, str(script_path))
-    if spec is None or spec.loader is None:
-        raise ImportError(f"Cannot load module spec for {script_path}")
-
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    return load_packaged_script(script_name, module_name)
 
 
 # ==============================================================================
@@ -586,17 +587,24 @@ class PlatformDoctor:
     """Performs deep, non-destructive health checks across 12 platform dimensions."""
 
     def __init__(self, repo_root: Optional[Path] = None):
+        self.is_standalone = not is_source_checkout() and "INFRAFLOW_REPO_ROOT" not in os.environ
         if repo_root is None:
             # Check environment override first, then CWD if it looks like a platform repo, then resolved repo root
             env_root = os.environ.get("INFRAFLOW_REPO_ROOT")
             if env_root and Path(env_root).is_dir():
                 self.repo_root = Path(env_root).resolve()
-            elif (Path.cwd() / "policies").is_dir() or (Path.cwd() / ".github").is_dir():
+                self.is_standalone = False
+            elif (Path.cwd() / "policies").is_dir() and (Path.cwd() / ".github").is_dir():
                 self.repo_root = Path.cwd().resolve()
+                self.is_standalone = False
             else:
                 self.repo_root = get_repo_root()
         else:
             self.repo_root = repo_root
+            if (repo_root / "scripts" / "simulate-drift.py").is_file() and (repo_root / "pyproject.toml").is_file():
+                self.is_standalone = False
+            elif not (repo_root / "pyproject.toml").is_file():
+                self.is_standalone = True
 
         self.env = get_environment_with_local_bin()
 
@@ -878,8 +886,49 @@ class PlatformDoctor:
                 details=f"Zizmor found at {bin_path} but execution failed: {e}",
             )
 
-    # Check 9: Platform Directory Structure
+    # Check 9: Platform Directory Structure / Packaged Resources
     def _check_directory_structure(self) -> DiagnosticCheck:
+        if self.is_standalone:
+            try:
+                scripts_d = get_scripts_dir()
+                policies_d = get_policies_dir()
+                templates_d = res_get_templates_dir()
+                manifest_f = res_get_manifest_path()
+
+                missing = []
+                if not scripts_d.is_dir():
+                    missing.append("scripts")
+                if not policies_d.is_dir():
+                    missing.append("policies")
+                if not templates_d.is_dir():
+                    missing.append("templates")
+                if not manifest_f.is_file():
+                    missing.append("config/fleet-manifest.yaml")
+
+                if not missing:
+                    return DiagnosticCheck(
+                        id="DOC-09-RESOURCES",
+                        name="Platform Packaged Resources",
+                        status="PASS",
+                        details="All core packaged resources present and verified (scripts, policies, templates, config).",
+                        path=str(scripts_d.parent),
+                    )
+                return DiagnosticCheck(
+                    id="DOC-09-RESOURCES",
+                    name="Platform Packaged Resources",
+                    status="FAIL",
+                    details=f"Missing packaged platform resources: {', '.join(missing)}.",
+                    remediation="Reinstall the infraflow package: pip install --force-reinstall infraflow.",
+                )
+            except Exception as e:
+                return DiagnosticCheck(
+                    id="DOC-09-RESOURCES",
+                    name="Platform Packaged Resources",
+                    status="FAIL",
+                    details=f"Failed to locate packaged platform resources: {e}",
+                    remediation="Reinstall the infraflow package: pip install --force-reinstall infraflow.",
+                )
+
         required_dirs = [
             ".github/workflows",
             "policies",
@@ -912,14 +961,15 @@ class PlatformDoctor:
 
     # Check 10: Platform Configurations & Policies
     def _check_policies_and_config(self) -> DiagnosticCheck:
+        policies_dir = get_policies_dir() if self.is_standalone else (self.repo_root / "policies")
         essential_policies = [
-            "policies/aws/s3.rego",
-            "policies/azure/storage_backend.rego",
-            "policies/gcp/wif_oidc.rego",
-            "policies/governance/consumer_governance.rego",
-            "policies/common/tags.rego",
+            "aws/s3.rego",
+            "azure/storage_backend.rego",
+            "gcp/wif_oidc.rego",
+            "governance/consumer_governance.rego",
+            "common/tags.rego",
         ]
-        missing = [p for p in essential_policies if not (self.repo_root / p).is_file()]
+        missing = [p for p in essential_policies if not (policies_dir / p).is_file()]
         if missing:
             return DiagnosticCheck(
                 id="DOC-10-POLICIES",
@@ -930,12 +980,19 @@ class PlatformDoctor:
             )
 
         # Optional fleet manifest validation
-        manifest_path = self.repo_root / "config" / "fleet-manifest.yaml"
-        if not manifest_path.is_file():
-            manifest_path = self.repo_root / "fleet-manifest.yaml"
+        manifest_path = None
+        if self.is_standalone:
+            try:
+                manifest_path = res_get_manifest_path()
+            except Exception:
+                pass
+        else:
+            manifest_path = self.repo_root / "config" / "fleet-manifest.yaml"
+            if not manifest_path.is_file():
+                manifest_path = self.repo_root / "fleet-manifest.yaml"
 
         manifest_note = ""
-        if manifest_path.is_file():
+        if manifest_path and manifest_path.is_file():
             try:
                 plan_mod = load_script_module("plan_fleet_upgrade", "plan-fleet-upgrade.py")
                 plan_mod.load_manifest(manifest_path)
@@ -954,7 +1011,7 @@ class PlatformDoctor:
             name="Core Security & Governance Policies",
             status="PASS",
             details=f"All 5 core Rego policy contracts verified intact{manifest_note}.",
-            path=str(self.repo_root / "policies"),
+            path=str(policies_dir),
         )
 
     # Check 11: Python Dependencies
@@ -987,6 +1044,13 @@ class PlatformDoctor:
 
     # Check 12: Repository & Git State
     def _check_git_state(self) -> DiagnosticCheck:
+        if self.is_standalone:
+            return DiagnosticCheck(
+                id="DOC-12-GITSTATE",
+                name="Repository & Git Workspace State",
+                status="PASS",
+                details="InfraFlow running in standalone installed package mode outside platform repository.",
+            )
         git_bin = find_binary("git")
         if not git_bin:
             return DiagnosticCheck(
@@ -1040,7 +1104,7 @@ class CLIHandlers:
 
     @staticmethod
     def handle_doctor(args: argparse.Namespace) -> int:
-        doctor = PlatformDoctor(get_repo_root())
+        doctor = PlatformDoctor(None if not is_source_checkout() and "INFRAFLOW_REPO_ROOT" not in os.environ else get_repo_root())
         checks = doctor.run_all_checks()
 
         pass_count = sum(1 for c in checks if c.status == "PASS")
@@ -1385,9 +1449,14 @@ class CLIHandlers:
         # Default: Route to plan-fleet-upgrade.py
         plan_mod = load_script_module("plan_fleet_upgrade", "plan-fleet-upgrade.py")
 
-        manifest_candidate = args.manifest or repo_root / "config" / "fleet-manifest.yaml"
-        if not manifest_candidate.is_file() and (repo_root / "fleet-manifest.yaml").is_file():
-            manifest_candidate = repo_root / "fleet-manifest.yaml"
+        manifest_candidate = args.manifest
+        if not manifest_candidate:
+            try:
+                manifest_candidate = res_get_manifest_path()
+            except Exception:
+                manifest_candidate = repo_root / "config" / "fleet-manifest.yaml"
+                if not manifest_candidate.is_file() and (repo_root / "fleet-manifest.yaml").is_file():
+                    manifest_candidate = repo_root / "fleet-manifest.yaml"
 
         manifest_path = PathValidator.validate_file(manifest_candidate)
         manifest_data = plan_mod.load_manifest(manifest_path)
@@ -1652,7 +1721,12 @@ class CLIHandlers:
             return EXIT_ERROR
 
         key = args.key
-        lock_dir = Path(args.lock_dir).resolve() if args.lock_dir else (get_repo_root() / ".infraflow" / "locks")
+        if args.lock_dir:
+            lock_dir = Path(args.lock_dir).resolve()
+        elif is_source_checkout():
+            lock_dir = (get_source_repo_root() / ".infraflow" / "locks").resolve()
+        else:
+            lock_dir = get_default_lock_dir()
 
         try:
             driver = LocalFSDriver(base_dir=lock_dir)

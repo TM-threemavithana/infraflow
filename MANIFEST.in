@@ -1,0 +1,7 @@
+include LICENSE README.md pyproject.toml setup.py
+recursive-include infraflow *.py py.typed
+recursive-include scripts *
+recursive-include policies *
+recursive-include config *
+recursive-include templates *
+recursive-include tests *

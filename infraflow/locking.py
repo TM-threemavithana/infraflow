@@ -1444,22 +1444,16 @@ class LockManager:
                 pass
 
         try:
-            repo_root = Path(__file__).resolve().parent.parent
-            emit_path = repo_root / "scripts" / "emit-telemetry.py"
-            if emit_path.is_file():
-                import importlib.util
-                spec = importlib.util.spec_from_file_location("infraflow_telemetry", str(emit_path))
-                if spec and spec.loader:
-                    telemetry_mod = importlib.util.module_from_spec(spec)
-                    spec.loader.exec_module(telemetry_mod)
-                    telemetry_mod.create_telemetry_event(
-                        event_type=event_type,
-                        consumer_id=payload.get("consumer_id", "platform-locking"),
-                        repository=payload.get("repository", "TM-threemavithana/infraflow"),
-                        status=status,
-                        metrics={"duration_ms": 0},
-                        verdict_reasons=[str(payload)],
-                    )
+            from infraflow.resources import load_packaged_script
+            telemetry_mod = load_packaged_script("emit-telemetry.py", "infraflow_telemetry")
+            telemetry_mod.create_telemetry_event(
+                event_type=event_type,
+                consumer_id=payload.get("consumer_id", "platform-locking"),
+                repository=payload.get("repository", "TM-threemavithana/infraflow"),
+                status=status,
+                metrics={"duration_ms": 0},
+                verdict_reasons=[str(payload)],
+            )
         except Exception:
             pass
 
