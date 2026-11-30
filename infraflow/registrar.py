@@ -82,21 +82,8 @@ class ConsumerRegistrar:
 
     def _resolve_manifest_path(self, raw_path: Optional[Path]) -> Path:
         """Locates the central fleet manifest path."""
-        if raw_path is not None:
-            return raw_path.resolve()
-
-        # Discovery hierarchy
-        current_file = Path(__file__).resolve()
-        candidates = [
-            current_file.parent.parent / "config" / "fleet-manifest.yaml",
-            Path.cwd() / "config" / "fleet-manifest.yaml",
-            Path.cwd() / "fleet-manifest.yaml",
-        ]
-        for c in candidates:
-            if c.is_file():
-                return c.resolve()
-
-        return (current_file.parent.parent / "config" / "fleet-manifest.yaml").resolve()
+        from infraflow.resources import get_manifest_path
+        return get_manifest_path(raw_path)
 
     def _validate_security_invariants(self) -> None:
         """Enforces path traversal, symlink, and existence invariants."""
@@ -125,18 +112,11 @@ class ConsumerRegistrar:
     def _run_preflight_validation(self) -> Dict[str, Any]:
         """Runs the complete G08.3 consumer validation engine on the target consumer."""
         try:
-            # Load validate-consumer module
-            import importlib.util
-            script_path = self.manifest_path.parent.parent / "scripts" / "validate-consumer.py"
-            if not script_path.is_file():
-                script_path = Path.cwd() / "scripts" / "validate-consumer.py"
-
-            if not script_path.is_file():
-                raise RegistrationError("validate-consumer.py engine not found")
-
-            spec = importlib.util.spec_from_file_location("val_consumer", str(script_path))
-            val_mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(val_mod)
+            from infraflow.resources import load_packaged_script
+            try:
+                val_mod = load_packaged_script("validate-consumer.py", "val_consumer")
+            except Exception as e:
+                raise RegistrationError(f"validate-consumer.py engine not found or failed to load: {e}")
 
             config_data, err = val_mod.load_config_file(self.config_path)
             if err:
@@ -331,13 +311,9 @@ class ConsumerRegistrar:
 
     def _verify_manifest_temp_file(self, temp_file_path: Path) -> None:
         """Verifies that the newly generated manifest passes strict load_manifest validation."""
-        import importlib.util
-        script_path = self.manifest_path.parent.parent / "scripts" / "plan-fleet-upgrade.py"
-        if not script_path.is_file():
-            script_path = Path.cwd() / "scripts" / "plan-fleet-upgrade.py"
-
-        if script_path.is_file():
-            spec = importlib.util.spec_from_file_location("pfu_verifier", str(script_path))
-            pfu_mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(pfu_mod)
+        try:
+            from infraflow.resources import load_packaged_script
+            pfu_mod = load_packaged_script("plan-fleet-upgrade.py", "pfu_verifier")
             pfu_mod.load_manifest(temp_file_path)
+        except Exception as e:
+            raise RegistrationError(f"Fleet manifest verification failed: {e}")

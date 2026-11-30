@@ -1,0 +1,8 @@
+include LICENSE README.md pyproject.toml setup.py
+include infraflow/resources/build_metadata.json
+recursive-include infraflow *.py py.typed
+recursive-include scripts *
+recursive-include policies *
+recursive-include config *
+recursive-include templates *
+recursive-include tests *

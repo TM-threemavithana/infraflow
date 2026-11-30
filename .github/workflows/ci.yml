@@ -186,7 +186,7 @@ jobs:
           set -euo pipefail
           echo "::group::Installing Core Test Dependencies"
           python3 -m pip install --upgrade pip
-          python3 -m pip install pyyaml cryptography
+          python3 -m pip install setuptools wheel pyyaml cryptography
           echo "::endgroup::"
 
       - name: "Execute Precision Unit Test Suite"
@@ -208,6 +208,213 @@ jobs:
             reports/python-test-*.log
             reports/python-test-report-*.json
           if-no-files-found: warn
+          retention-days: 14
+
+  packaging-tests:
+    name: "Standalone Packaging & Distribution (Python ${{ matrix.python-version }})"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - name: "Checkout Platform Source Code"
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: "Setup Python Environment (${{ matrix.python-version }})"
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: "Setup HashiCorp Terraform (${{ env.TERRAFORM_VERSION }})"
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: "Install & Verify Conftest Binary (SHA256 Verified)"
+        run: |
+          set -euo pipefail
+          echo "::group::Downloading and verifying Conftest v0.71.1"
+          CONFTEST_VER="0.71.1"
+          CONFTEST_SHA="c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985"
+          curl -sSfL -o /tmp/conftest.tar.gz "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VER}/conftest_${CONFTEST_VER}_Linux_x86_64.tar.gz"
+          echo "${CONFTEST_SHA}  /tmp/conftest.tar.gz" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          tar -xzf /tmp/conftest.tar.gz -C "${RUNNER_TEMP}/bin" conftest
+          chmod +x "${RUNNER_TEMP}/bin/conftest"
+          rm -f /tmp/conftest.tar.gz
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+          echo "::endgroup::"
+
+      - name: "Install Build Tooling & Dependencies"
+        run: |
+          set -euo pipefail
+          echo "::group::Installing packaging and runtime dependencies"
+          python3 -m pip install --upgrade pip
+          python3 -m pip install build setuptools wheel pyyaml cryptography
+          echo "::endgroup::"
+
+      - name: "Build Wheel and Sdist Distributions"
+        run: |
+          set -euo pipefail
+          echo "::group::Building distribution packages"
+          python3 -m build --outdir dist/
+          ls -la dist/
+          echo "::endgroup::"
+
+      - name: "Verify Wheel Archive Contents"
+        run: |
+          set -euo pipefail
+          echo "::group::Inspecting wheel contents"
+          python3 -c "
+          import zipfile, glob, sys
+          wheels = glob.glob('dist/*.whl')
+          if not wheels:
+              sys.exit('No wheel found in dist/')
+          with zipfile.ZipFile(wheels[0], 'r') as zf:
+              names = zf.namelist()
+              for m in ['infraflow/__init__.py', 'infraflow/cli.py', 'infraflow/locking.py', 'infraflow/registrar.py', 'infraflow/scaffold.py', 'infraflow/scanner.py']:
+                  assert m in names, f'Missing core module: {m}'
+              assert 'infraflow/resources/build_metadata.json' in names, 'Missing build metadata'
+              assert 'infraflow/resources/config/fleet-manifest.yaml' in names, 'Missing fleet manifest'
+              scripts = [n for n in names if n.startswith('infraflow/resources/scripts/') and not n.endswith('/')]
+              assert len(scripts) >= 19, f'Expected >=19 scripts, got {len(scripts)}'
+              policies = [n for n in names if n.startswith('infraflow/resources/policies/') and n.endswith('.rego')]
+              assert len(policies) >= 26, f'Expected >=26 policies, got {len(policies)}'
+              print(f'Wheel verified: {len(names)} files, {len(scripts)} scripts, {len(policies)} policies.')
+          "
+          echo "::endgroup::"
+
+      - name: "Verify Sdist Archive Contents"
+        run: |
+          set -euo pipefail
+          echo "::group::Inspecting source distribution contents"
+          python3 -c "
+          import tarfile, glob, sys
+          sdists = glob.glob('dist/*.tar.gz')
+          if not sdists:
+              sys.exit('No sdist found in dist/')
+          with tarfile.open(sdists[0], 'r:gz') as tf:
+              names = tf.getnames()
+              def has_suffix(target):
+                  return any(n.endswith(target) for n in names)
+              for m in ['setup.py', 'pyproject.toml', 'infraflow/__init__.py', 'infraflow/resources/build_metadata.json']:
+                  assert has_suffix(m), f'Missing in sdist: {m}'
+              print(f'Sdist verified: {len(names)} entries.')
+          "
+          echo "::endgroup::"
+
+      - name: "Test Standalone Wheel Installation & CLI Execution"
+        run: |
+          set -euo pipefail
+          echo "::group::Testing standalone wheel installation and CLI execution in clean venv"
+          WHEEL_PATH=$(find dist/ -maxdepth 1 -name "infraflow-*.whl" | head -n 1)
+
+          VENV_DIR="/tmp/infraflow-standalone-wheel-venv-${{ matrix.python-version }}"
+          python3 -m venv "${VENV_DIR}"
+          "${VENV_DIR}/bin/pip" install --upgrade pip
+          "${VENV_DIR}/bin/pip" install pyyaml cryptography "${WHEEL_PATH}"
+
+          WORK_DIR="/tmp/infraflow-wheel-smoke-${{ matrix.python-version }}"
+          mkdir -p "${WORK_DIR}"
+          cd "${WORK_DIR}"
+
+          # Verify package location is within venv site-packages
+          "${VENV_DIR}/bin/python" -c "
+          import infraflow, sys
+          pkg_file = infraflow.__file__
+          assert '${VENV_DIR}' in pkg_file, f'Package not in venv site-packages: {pkg_file}'
+          print(f'Wheel installed at: {pkg_file}')
+          "
+
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
+            infraflow --version
+
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
+            infraflow --help
+
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
+            infraflow doctor --json
+
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
+            infraflow init -n smoke-consumer-wheel -a provider-neutral -o ./smoke-consumer-wheel --platform-sha 165e03fd0a71c5dda74ea358c7107b268ac61c97
+
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
+            infraflow validate --config ./smoke-consumer-wheel/infraflow.config.yaml --json
+
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
+            infraflow lock inspect infraflow/locks/v1/aws/111122223333/us-east-1/vpc/prod.lock
+
+          echo "Standalone wheel verification passed for Python ${{ matrix.python-version }}."
+          echo "::endgroup::"
+
+      - name: "Test Standalone Sdist Installation & CLI Execution"
+        run: |
+          set -euo pipefail
+          echo "::group::Testing standalone sdist installation and CLI execution in separate clean venv"
+          SDIST_PATH=$(find dist/ -maxdepth 1 -name "infraflow-*.tar.gz" | head -n 1)
+
+          VENV_DIR="/tmp/infraflow-standalone-sdist-venv-${{ matrix.python-version }}"
+          python3 -m venv "${VENV_DIR}"
+          "${VENV_DIR}/bin/pip" install --upgrade pip
+          "${VENV_DIR}/bin/pip" install pyyaml cryptography "${SDIST_PATH}"
+
+          WORK_DIR="/tmp/infraflow-sdist-smoke-${{ matrix.python-version }}"
+          mkdir -p "${WORK_DIR}"
+          cd "${WORK_DIR}"
+
+          # Verify package location and verified build SHA preservation from sdist
+          "${VENV_DIR}/bin/python" -c "
+          import infraflow, sys
+          from infraflow.resources import get_platform_build_sha
+          pkg_file = infraflow.__file__
+          assert '${VENV_DIR}' in pkg_file, f'Package not in venv site-packages: {pkg_file}'
+          sha = get_platform_build_sha()
+          assert sha, 'Failed to preserve verified platform build SHA from sdist'
+          print(f'Sdist installed at: {pkg_file} with build SHA: {sha}')
+          "
+
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
+            infraflow --version
+
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
+            infraflow --help
+
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
+            infraflow doctor --json
+
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
+            infraflow init -n smoke-consumer-sdist -a provider-neutral -o ./smoke-consumer-sdist --platform-sha 165e03fd0a71c5dda74ea358c7107b268ac61c97
+
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
+            infraflow validate --config ./smoke-consumer-sdist/infraflow.config.yaml --json
+
+          env -i PATH="${VENV_DIR}/bin:${PATH}" HOME="${HOME}" \
+            infraflow lock inspect infraflow/locks/v1/aws/111122223333/us-east-1/vpc/prod.lock
+
+          echo "Standalone sdist verification passed for Python ${{ matrix.python-version }}."
+          echo "::endgroup::"
+
+      - name: "Run Standalone Packaging Regression Test Suite"
+        run: |
+          set -euo pipefail
+          echo "::group::Running 46 packaging regression tests"
+          python3 tests/test_standalone_packaging.py -v
+          echo "::endgroup::"
+
+      - name: "Upload Distribution Artifacts"
+        if: matrix.python-version == '3.12'
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: "infraflow-distribution-packages"
+          path: dist/
+          if-no-files-found: error
           retention-days: 14
 
   rego-policy-tests:
@@ -544,6 +751,7 @@ jobs:
     needs:
       - lint-workflows
       - python-tests
+      - packaging-tests
       - rego-policy-tests
       - terraform-modules
       - security-cloud-free-example
@@ -558,6 +766,7 @@ jobs:
         env:
           LINT_RESULT: ${{ needs.lint-workflows.result }}
           PYTHON_RESULT: ${{ needs.python-tests.result }}
+          PACKAGING_RESULT: ${{ needs.packaging-tests.result }}
           REGO_RESULT: ${{ needs.rego-policy-tests.result }}
           TF_MODULES_RESULT: ${{ needs.terraform-modules.result }}
           SEC_EXAMPLE_RESULT: ${{ needs.security-cloud-free-example.result }}
@@ -570,6 +779,7 @@ jobs:
           echo "=========================================================="
           echo "Workflow Linting (lint-workflows):                   ${LINT_RESULT}"
           echo "Python Test Suite (python-tests):                     ${PYTHON_RESULT}"
+          echo "Packaging & Distribution (packaging-tests):           ${PACKAGING_RESULT}"
           echo "Rego Policy Suite (rego-policy-tests):                ${REGO_RESULT}"
           echo "Terraform Module Suite (terraform-modules):           ${TF_MODULES_RESULT}"
           echo "Reusable Security Self-Test (security-cloud-free):    ${SEC_EXAMPLE_RESULT}"
@@ -580,6 +790,7 @@ jobs:
           FAILED=0
           for gate in "lint-workflows:${LINT_RESULT}" \
                       "python-tests:${PYTHON_RESULT}" \
+                      "packaging-tests:${PACKAGING_RESULT}" \
                       "rego-policy-tests:${REGO_RESULT}" \
                       "terraform-modules:${TF_MODULES_RESULT}" \
                       "security-cloud-free-example:${SEC_EXAMPLE_RESULT}" \
@@ -598,4 +809,4 @@ jobs:
             exit 1
           fi
 
-          echo "All 7 mandatory quality gates passed successfully. Aggregate status: SUCCESS."
+          echo "All 8 mandatory quality gates passed successfully. Aggregate status: SUCCESS."

@@ -8,7 +8,7 @@ version = "0.8.0"
 description = "Security-governed multi-cloud infrastructure delivery platform CLI and diagnostic engine"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
 authors = [
     { name = "InfraFlow Platform Engineering Team" }
 ]
@@ -19,7 +19,6 @@ classifiers = [
     "Topic :: Software Development :: Build Tools",
     "Topic :: Security",
     "Topic :: System :: Systems Administration",
-    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -44,7 +43,8 @@ Documentation = "https://github.com/TM-threemavithana/infraflow/tree/main/docs"
 Repository = "https://github.com/TM-threemavithana/infraflow.git"
 
 [tool.setuptools]
-packages = ["infraflow"]
+packages = ["infraflow", "infraflow.resources"]
 
 [tool.setuptools.package-data]
 infraflow = ["py.typed"]
+"infraflow.resources" = ["*/*", "*/*/*", "*/*/*/*", "*/*/*/*/*", "*"]

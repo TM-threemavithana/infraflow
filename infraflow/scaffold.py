@@ -41,7 +41,7 @@ SUPPORTED_WORKLOAD_TYPES = {
 }
 SUPPORTED_ENVIRONMENTS = {"dev", "staging", "prod", "sand", "test"}
 DEFAULT_PLATFORM_REF = "TM-threemavithana/infraflow"
-DEFAULT_PLATFORM_SHA = "be51718f06a2662099500a710e93e6e8201b4f1c"
+DEFAULT_PLATFORM_SHA: Optional[str] = None
 DEFAULT_TERRAFORM_VERSION = "1.10.4"
 
 
@@ -87,28 +87,13 @@ class ConsumerScaffolder:
         self._validate_inputs()
 
     def _discover_platform_sha(self) -> str:
-        """Discovers the active platform SHA from central fleet manifest or fallback."""
-        try:
-            # Look up fleet manifest relative to repository
-            current_file = Path(__file__).resolve()
-            candidates = [
-                current_file.parent.parent / "config" / "fleet-manifest.yaml",
-                Path.cwd() / "config" / "fleet-manifest.yaml",
-                Path.cwd() / "fleet-manifest.yaml",
-            ]
-            for manifest_path in candidates:
-                if manifest_path.is_file():
-                    import yaml
-                    data = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
-                    cand = data.get("platform", {}).get("candidate_sha")
-                    if cand and RE_COMMIT_SHA.match(str(cand)):
-                        return str(cand)
-                    curr = data.get("platform", {}).get("current_release_sha")
-                    if curr and RE_COMMIT_SHA.match(str(curr)):
-                        return str(curr)
-        except Exception:
-            pass
-        return DEFAULT_PLATFORM_SHA
+        """Discovers verified platform build SHA from build metadata, env, or git HEAD."""
+        from infraflow.resources import get_platform_build_sha
+        sha = get_platform_build_sha()
+        if sha and RE_COMMIT_SHA.match(sha):
+            return sha.lower()
+
+        return ""
 
     def _validate_inputs(self) -> None:
         """Validates all scaffolding parameters against enterprise security policies."""
@@ -153,6 +138,10 @@ class ConsumerScaffolder:
             )
 
         # 8. Platform SHA (Strict 40-char Hex, No Mutable Refs)
+        if not self.platform_sha:
+            raise ScaffoldingError(
+                "Missing mandatory platform SHA. Could not discover active platform commit SHA from environment, git, metadata, or manifest. Provide an explicit valid --platform-sha."
+            )
         if self.platform_sha in MUTABLE_REFS or not RE_COMMIT_SHA.match(self.platform_sha):
             raise ScaffoldingSecurityError(
                 f"Platform SHA '{self.platform_sha}' is mutable or invalid. Must be an immutable 40-character hexadecimal commit SHA."
