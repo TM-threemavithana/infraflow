@@ -15,12 +15,12 @@ schema_version: "1.0"
 
 platform:
   repository: "TM-threemavithana/infraflow"
-  current_release_tag: "v0.6.0"
-  current_release_sha: "2ce0ddd5de01530b6bf7aba749f0081620fb9b27"
+  current_release_tag: "v0.8.0"
+  current_release_sha: "16ed6f6b0880333190c1e861452060b7414a240d"
   historical_baseline_sha: "f1ad39fb0f0bdce7c475ed36e717e859b2e9b106"
-  known_good_rollback_sha: "f1ad39fb0f0bdce7c475ed36e717e859b2e9b106"
-  candidate_sha: "be51718f06a2662099500a710e93e6e8201b4f1c"
-  approved_deployment_target_sha: "be51718f06a2662099500a710e93e6e8201b4f1c"
+  known_good_rollback_sha: "be51718f06a2662099500a710e93e6e8201b4f1c"
+  candidate_sha: "77484547406bee062a58ab7a6c18b07d0ed45379"
+  approved_deployment_target_sha: "77484547406bee062a58ab7a6c18b07d0ed45379"
   upgrade_stage: "fleet-verified" # inventory | compatibility | canary | progressive | fleet-verified | rollback
 
 governance_defaults:
@@ -89,9 +89,9 @@ consumers:
     terraform_dir: "terraform"
     environment: "dev"
     historical_baseline_sha: "f1ad39fb0f0bdce7c475ed36e717e859b2e9b106"
-    current_sha: "be51718f06a2662099500a710e93e6e8201b4f1c"
-    target_sha: "be51718f06a2662099500a710e93e6e8201b4f1c"
-    rollback_sha: "f1ad39fb0f0bdce7c475ed36e717e859b2e9b106"
+    current_sha: "77484547406bee062a58ab7a6c18b07d0ed45379"
+    target_sha: "77484547406bee062a58ab7a6c18b07d0ed45379"
+    rollback_sha: "be51718f06a2662099500a710e93e6e8201b4f1c"
     upgrade_role: "canary" # canary | progressive
     status: "fleet-verified"
     max_allowed_deletions: 10
@@ -105,9 +105,9 @@ consumers:
     terraform_dir: "terraform"
     environment: "dev"
     historical_baseline_sha: "f1ad39fb0f0bdce7c475ed36e717e859b2e9b106"
-    current_sha: "be51718f06a2662099500a710e93e6e8201b4f1c"
-    target_sha: "be51718f06a2662099500a710e93e6e8201b4f1c"
-    rollback_sha: "f1ad39fb0f0bdce7c475ed36e717e859b2e9b106"
+    current_sha: "77484547406bee062a58ab7a6c18b07d0ed45379"
+    target_sha: "77484547406bee062a58ab7a6c18b07d0ed45379"
+    rollback_sha: "be51718f06a2662099500a710e93e6e8201b4f1c"
     upgrade_role: "progressive"
     status: "fleet-verified"
     max_allowed_deletions: 15
@@ -121,9 +121,9 @@ consumers:
     terraform_dir: "terraform"
     environment: "dev"
     historical_baseline_sha: "f1ad39fb0f0bdce7c475ed36e717e859b2e9b106"
-    current_sha: "be51718f06a2662099500a710e93e6e8201b4f1c"
-    target_sha: "be51718f06a2662099500a710e93e6e8201b4f1c"
-    rollback_sha: "f1ad39fb0f0bdce7c475ed36e717e859b2e9b106"
+    current_sha: "77484547406bee062a58ab7a6c18b07d0ed45379"
+    target_sha: "77484547406bee062a58ab7a6c18b07d0ed45379"
+    rollback_sha: "be51718f06a2662099500a710e93e6e8201b4f1c"
     upgrade_role: "progressive"
     status: "fleet-verified"
     max_allowed_deletions: 20

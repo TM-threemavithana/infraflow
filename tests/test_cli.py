@@ -22,6 +22,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CLI_PATH = REPO_ROOT / "scripts" / "infraflow-cli.py"
 
@@ -114,10 +116,18 @@ class TestCLIValidate(unittest.TestCase):
 
     def test_validate_fleet_manifest_success(self):
         manifest_path = REPO_ROOT / "config" / "fleet-manifest.yaml"
+        manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+        cand_sha = manifest["platform"]["candidate_sha"]
+        rb_sha = manifest["platform"]["known_good_rollback_sha"]
+        self.assertRegex(cand_sha, r"^[0-9a-f]{40}$")
+        self.assertRegex(rb_sha, r"^[0-9a-f]{40}$")
+
         res = subprocess.run([sys.executable, str(CLI_PATH), "validate", "-m", str(manifest_path)], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0)
         self.assertIn("Fleet Manifest Valid", res.stdout)
-        self.assertIn("Candidate SHA: be51718f06a2662099500a710e93e6e8201b4f1c", res.stdout)
+        self.assertIn(f"Candidate SHA: {cand_sha}", res.stdout)
+        self.assertIn(f"Rollback SHA:  {rb_sha}", res.stdout)
+        self.assertIn(f"Registered Consumers: {len(manifest['consumers'])}", res.stdout)
 
     def test_validate_policy_with_error_enhancement(self):
         policy_file = REPO_ROOT / "policies" / "aws" / "s3.rego"

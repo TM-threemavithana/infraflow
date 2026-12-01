@@ -5387,7 +5387,7 @@ fi
 
 # Test 24.3: Campaign creation produces valid Schema v1.0 JSON state file
 TMP_CAMP_FILE="$(mktemp -t campaign_XXXXXX.json)"
-VALID_SHA="be51718f06a2662099500a710e93e6e8201b4f1c"
+VALID_SHA="$(python3 -c 'import yaml; print(yaml.safe_load(open("'"${REPO_ROOT}/config/fleet-manifest.yaml"'"))["platform"]["candidate_sha"])')"
 if python3 "${REPO_ROOT}/scripts/orchestrate-campaign.py" \
     --create \
     --target-sha "${VALID_SHA}" \
@@ -5768,7 +5768,7 @@ rm -rf "${TMP_CRIT_DIR}"
 
 # Test 25.11: Upgrade campaign state verification
 TMP_CAMP_FILE="$(mktemp -t camp_sec25_XXXXXX.json)"
-VALID_SHA="be51718f06a2662099500a710e93e6e8201b4f1c"
+VALID_SHA="$(python3 -c 'import yaml; print(yaml.safe_load(open("'"${REPO_ROOT}/config/fleet-manifest.yaml"'"))["platform"]["candidate_sha"])')"
 python3 "${REPO_ROOT}/scripts/orchestrate-campaign.py" \
     --create \
     --target-sha "${VALID_SHA}" \
@@ -5910,8 +5910,9 @@ else
 fi
 
 # Test 26.7: Fleet manifest validation via unified CLI
+EXPECTED_CANDIDATE_SHA="$(python3 -c 'import yaml; print(yaml.safe_load(open("'"${REPO_ROOT}/config/fleet-manifest.yaml"'"))["platform"]["candidate_sha"])')"
 TMP_VAL_OUT="$(python3 "${REPO_ROOT}/scripts/infraflow-cli.py" validate -m "${REPO_ROOT}/config/fleet-manifest.yaml" 2>&1)"
-if [[ "${TMP_VAL_OUT}" == *"Fleet Manifest Valid"* && "${TMP_VAL_OUT}" == *"be51718f06a2662099500a710e93e6e8201b4f1c"* ]]; then
+if [[ "${TMP_VAL_OUT}" == *"Fleet Manifest Valid"* && "${TMP_VAL_OUT}" == *"Candidate SHA: ${EXPECTED_CANDIDATE_SHA}"* ]]; then
   record_pass "Fleet Manifest Validator [7/20]: validate -m verifies fleet manifest schema and candidate SHA"
 else
   record_fail "Fleet Manifest Validator [7/20]: Manifest check" "validate -m failed on config/fleet-manifest.yaml"
