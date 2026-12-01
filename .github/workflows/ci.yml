@@ -301,14 +301,34 @@ jobs:
           python3 -m pip install --require-hashes -r requirements/dev.txt
           echo "::endgroup::"
 
-      - name: "Execute Precision Unit Test Suite"
+      - name: "Execute Precision Unit Test Suite & Coverage Gate"
+        env:
+          TARGET_PYTHON_VERSION: ${{ matrix.python-version }}
+          MIN_COVERAGE_PERCENT: "75.0"
         run: |
           set -euo pipefail
           echo "::group::Running Python Unittest Suite with Precision Accounting"
+          EXTRA_ARGS=()
+          if [ "${TARGET_PYTHON_VERSION}" = "3.12" ]; then
+            EXTRA_ARGS=(
+              --coverage
+              --coverage-metric combined
+              --min-coverage "${MIN_COVERAGE_PERCENT}"
+            )
+          fi
           python3 scripts/run-python-tests.py \
             --tests-dir tests \
             --reports-dir reports \
-            --python-version "${{ matrix.python-version }}"
+            --python-version "${TARGET_PYTHON_VERSION}" \
+            "${EXTRA_ARGS[@]}"
+          if [ "${TARGET_PYTHON_VERSION}" = "3.12" ]; then
+            for cov_artifact in reports/coverage.json reports/coverage.xml reports/htmlcov/index.html; do
+              if [ ! -s "${cov_artifact}" ]; then
+                echo "::error::Mandatory coverage artifact missing or empty: ${cov_artifact}" >&2
+                exit 1
+              fi
+            done
+          fi
           echo "::endgroup::"
 
       - name: "Upload Python Test Artifacts"
@@ -321,6 +341,18 @@ jobs:
             reports/python-test-report-*.json
           if-no-files-found: warn
           retention-days: 14
+
+      - name: "Upload Python 3.12 Coverage Artifacts"
+        if: ${{ always() && matrix.python-version == '3.12' }}
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: "python-coverage-evidence-3.12"
+          path: |
+            reports/coverage.json
+            reports/coverage.xml
+            reports/htmlcov/
+          if-no-files-found: warn
+          retention-days: 30
 
   packaging-tests:
     name: "Standalone Packaging & Distribution (Python ${{ matrix.python-version }})"

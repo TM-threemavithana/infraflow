@@ -40,3 +40,10 @@ infraflow/resources/build_metadata.json
 Thumbs.db
 desktop.ini
 reports/
+
+# Coverage artifacts
+.coverage
+.coverage.*
+coverage.xml
+coverage.json
+htmlcov/

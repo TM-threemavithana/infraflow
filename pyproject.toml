@@ -34,6 +34,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "unittest-xml-reporting>=3.2.0,<5.0.0",
+    "coverage>=7.6.0,<8.0.0",
 ]
 
 [project.scripts]
@@ -50,3 +51,32 @@ packages = ["infraflow", "infraflow.resources"]
 [tool.setuptools.package-data]
 infraflow = ["py.typed"]
 "infraflow.resources" = ["*/*", "*/*/*", "*/*/*/*", "*/*/*/*/*", "*"]
+
+[tool.coverage.run]
+branch = true
+source = ["infraflow", "scripts"]
+parallel = true
+concurrency = ["thread", "multiprocessing"]
+relative_files = true
+omit = [
+    "tests/*",
+    "scripts/run_azure_negative_tests.py",
+    "*/site-packages/*",
+    "*/.venv/*",
+    "*/venv/*",
+]
+
+[tool.coverage.report]
+precision = 2
+show_missing = true
+skip_covered = false
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+]
+
+[tool.coverage.paths]
+source = [
+    ".",
+    "*/infraflow/resources",
+]
