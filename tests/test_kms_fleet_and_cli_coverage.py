@@ -60,11 +60,16 @@ class TestKMSEnvelopeCLIAndHelpers(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             kms_env.safe_read_file(str(self.tmp / "missing.bin"))
 
-        # Load KEK from 64-char hex file and 32 raw bytes file
+        # Load KEK from 64-char hex file, 32 raw bytes file, and 32 raw bytes with whitespace boundaries
         raw_kek = os.urandom(32)
         raw_file = self.tmp / "raw.kek"
         raw_file.write_bytes(raw_kek)
         self.assertEqual(kms_env.load_kek(kek_file=str(raw_file)), raw_kek)
+
+        edge_kek = b"\n\r" + (b"\x42" * 28) + b" \t"
+        edge_file = self.tmp / "edge.kek"
+        edge_file.write_bytes(edge_kek)
+        self.assertEqual(kms_env.load_kek(kek_file=str(edge_file)), edge_kek)
 
         hex_file = self.tmp / "hex.kek"
         hex_file.write_text(raw_kek.hex(), encoding="utf-8")

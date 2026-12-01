@@ -121,7 +121,12 @@ def load_kek(kek_file: Optional[str] = None, kek_hex: Optional[str] = None) -> b
     if kek_file and kek_hex:
         raise EnvelopeKeyError("Specify either --kek-file or --kek-hex, not both")
     if kek_file:
-        raw = safe_read_file(kek_file).strip()
+        raw_bytes = safe_read_file(kek_file)
+        # Check exact raw 256-bit binary length before stripping so valid random KEKs
+        # starting/ending with ASCII whitespace bytes (e.g. 0x0a, 0x20) are preserved.
+        if len(raw_bytes) == KEK_BYTES:
+            return raw_bytes
+        raw = raw_bytes.strip()
         # Accept 64 hex characters or 32 raw bytes
         if len(raw) == 64:
             try:
@@ -136,7 +141,7 @@ def load_kek(kek_file: Optional[str] = None, kek_hex: Optional[str] = None) -> b
                 return k
         except Exception:
             pass
-        raise EnvelopeKeyError(f"KEK file must contain 32 raw bytes or 64 hex characters, got {len(raw)} bytes")
+        raise EnvelopeKeyError(f"KEK file must contain 32 raw bytes or 64 hex characters, got {len(raw_bytes)} bytes")
     elif kek_hex:
         try:
             k = bytes.fromhex(kek_hex.strip())
