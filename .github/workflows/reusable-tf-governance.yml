@@ -135,9 +135,10 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: "Install Authoritative Python Dependencies"
+      - name: "Install Authoritative Python Dependencies (Hash-Verified)"
         run: |
-          python3 -m pip install --no-cache-dir pyyaml
+          set -euo pipefail
+          python3 -m pip install --require-hashes -r .infraflow-platform/requirements/runtime.txt
 
       - name: "Execute Authoritative Consumer Validator"
         id: validator

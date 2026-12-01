@@ -433,9 +433,10 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: "Install Cryptographic Toolchain Dependencies"
+      - name: "Install Cryptographic Toolchain Dependencies (Hash-Verified)"
         run: |
-          python3 -m pip install --no-cache-dir cryptography
+          set -euo pipefail
+          python3 -m pip install --require-hashes -r .infraflow-platform/requirements/runtime.txt
 
       - name: "Execute Pre-Execution Authorization Verifier"
         id: lifecycle

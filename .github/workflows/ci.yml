@@ -64,6 +64,99 @@ jobs:
           ./zizmor -c .zizmor.yml --min-severity medium .github/workflows
           echo "::endgroup::"
 
+  dependency-audit:
+    name: "Dependency Reproducibility & Supply Chain Audit"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: "Checkout Source Code"
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: "Setup Python Environment"
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
+        with:
+          python-version: "3.12"
+
+      - name: "Install Build & Dev Tooling (Hash-Verified)"
+        run: |
+          set -euo pipefail
+          echo "::group::Installing Locked Build & Dev Tooling"
+          python3 -m pip install --require-hashes -r requirements/build.txt
+          python3 -m pip install --require-hashes -r requirements/dev.txt
+          echo "::endgroup::"
+
+      - name: "Verify Lockfile Freshness & Synchronization"
+        run: |
+          set -euo pipefail
+          echo "::group::Verifying lockfiles match declarations"
+          ./scripts/lock-dependencies.sh --check
+          echo "::endgroup::"
+
+      - name: "Audit Locked Dependencies with pip-audit (All 4 Lockfiles)"
+        run: |
+          set -euo pipefail
+          echo "::group::Scanning locked runtime, dev, build, and lock-generation dependencies for known vulnerabilities"
+          pip-audit -r requirements/runtime.txt --strict
+          pip-audit -r requirements/dev.txt --strict
+          pip-audit -r requirements/build.txt --strict
+          pip-audit -r requirements/lock.txt --strict
+          echo "::endgroup::"
+
+      - name: "Generate InfraFlow Runtime Dependency SBOM (CycloneDX)"
+        run: |
+          set -euo pipefail
+          echo "::group::Generating InfraFlow Runtime Dependency SBOM (Python runtime dependencies only)"
+          mkdir -p sbom
+          pip-audit -r requirements/runtime.txt --format cyclonedx-json -o sbom/infraflow-runtime-dependencies.cdx.json
+          test -s sbom/infraflow-runtime-dependencies.cdx.json
+          python3 -c "
+          import json
+          with open('sbom/infraflow-runtime-dependencies.cdx.json', 'r', encoding='utf-8') as f:
+              data = json.load(f)
+          assert data.get('bomFormat') == 'CycloneDX', 'Invalid bomFormat'
+          components = {c['name'] for c in data.get('components', [])}
+          assert {'PyYAML', 'cryptography', 'cffi', 'pycparser'}.issubset(components), f'Missing components: {components}'
+          data.setdefault('metadata', {})['component'] = {
+              'type': 'application',
+              'name': 'infraflow-runtime-dependencies',
+              'description': (
+                  'InfraFlow runtime dependency SBOM covering Python packages in '
+                  'requirements/runtime.txt only. Does not include development tools, '
+                  'build tools, lock-generation tools, external binaries, or Terraform providers, '
+                  'and does not represent complete supply-chain provenance.'
+              ),
+          }
+          with open('sbom/infraflow-runtime-dependencies.cdx.json', 'w', encoding='utf-8') as f:
+              json.dump(data, f, indent=2)
+              f.write('\n')
+          print(f'Verified InfraFlow runtime dependency SBOM with {len(components)} components: {sorted(components)}')
+          "
+          cat <<'EOF' > sbom/README.md
+          # InfraFlow Runtime Dependency SBOM Scope Notice
+
+          This artifact contains the **InfraFlow runtime dependency SBOM** (`infraflow-runtime-dependencies.cdx.json`),
+          generated strictly from `requirements/runtime.txt` (`PyYAML`, `cryptography`, `cffi`, `pycparser`).
+
+          ## Explicit Exclusions & Scope Boundaries
+          - Does **not** inventory Python development/test/audit tools (`requirements/dev.txt`).
+          - Does **not** inventory Python PEP 517 build tools (`requirements/build.txt`) or lock-generation tooling (`requirements/lock.txt`).
+          - Does **not** inventory external binaries (`terraform`, `opa`, `conftest`, `tflint`, `trivy`, `actionlint`, `zizmor`, `gitleaks`).
+          - Does **not** inventory Terraform providers (locked separately in module `.terraform.lock.hcl` files).
+          - Does **not** claim complete end-to-end supply-chain provenance.
+          EOF
+          echo "::endgroup::"
+
+      - name: "Upload InfraFlow Runtime Dependency SBOM Artifact"
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: "infraflow-runtime-dependency-sbom"
+          path: "sbom/"
+          retention-days: 14
+
   python-tests:
     name: "Python Test Suite (Python ${{ matrix.python-version }})"
     runs-on: ubuntu-latest
@@ -181,12 +274,12 @@ jobs:
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
           echo "::endgroup::"
 
-      - name: "Install Dependencies"
+      - name: "Install Dependencies (Hash-Verified)"
         run: |
           set -euo pipefail
-          echo "::group::Installing Core Test Dependencies"
-          python3 -m pip install --upgrade pip
-          python3 -m pip install setuptools wheel pyyaml cryptography
+          echo "::group::Installing Hash-Verified Test Dependencies"
+          python3 -m pip install --require-hashes -r requirements/build.txt
+          python3 -m pip install --require-hashes -r requirements/dev.txt
           echo "::endgroup::"
 
       - name: "Execute Precision Unit Test Suite"
@@ -252,19 +345,19 @@ jobs:
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
           echo "::endgroup::"
 
-      - name: "Install Build Tooling & Dependencies"
+      - name: "Install Build Tooling & Dependencies (Hash-Verified)"
         run: |
           set -euo pipefail
           echo "::group::Installing packaging and runtime dependencies"
-          python3 -m pip install --upgrade pip
-          python3 -m pip install build setuptools wheel pyyaml cryptography
+          python3 -m pip install --require-hashes -r requirements/build.txt
+          python3 -m pip install --require-hashes -r requirements/runtime.txt
           echo "::endgroup::"
 
-      - name: "Build Wheel and Sdist Distributions"
+      - name: "Build Wheel and Sdist Distributions (Isolated from Network)"
         run: |
           set -euo pipefail
           echo "::group::Building distribution packages"
-          python3 -m build --outdir dist/
+          python3 -m build --no-isolation --outdir dist/
           ls -la dist/
           echo "::endgroup::"
 
@@ -318,8 +411,9 @@ jobs:
 
           VENV_DIR="/tmp/infraflow-standalone-wheel-venv-${{ matrix.python-version }}"
           python3 -m venv "${VENV_DIR}"
-          "${VENV_DIR}/bin/pip" install --upgrade pip
-          "${VENV_DIR}/bin/pip" install pyyaml cryptography "${WHEEL_PATH}"
+          "${VENV_DIR}/bin/pip" install --require-hashes -r requirements/build.txt
+          "${VENV_DIR}/bin/pip" install --require-hashes -r requirements/runtime.txt
+          "${VENV_DIR}/bin/pip" install --no-deps "${WHEEL_PATH}"
 
           WORK_DIR="/tmp/infraflow-wheel-smoke-${{ matrix.python-version }}"
           mkdir -p "${WORK_DIR}"
@@ -362,8 +456,9 @@ jobs:
 
           VENV_DIR="/tmp/infraflow-standalone-sdist-venv-${{ matrix.python-version }}"
           python3 -m venv "${VENV_DIR}"
-          "${VENV_DIR}/bin/pip" install --upgrade pip
-          "${VENV_DIR}/bin/pip" install pyyaml cryptography "${SDIST_PATH}"
+          "${VENV_DIR}/bin/pip" install --require-hashes -r requirements/build.txt
+          "${VENV_DIR}/bin/pip" install --require-hashes -r requirements/runtime.txt
+          "${VENV_DIR}/bin/pip" install --no-deps "${SDIST_PATH}"
 
           WORK_DIR="/tmp/infraflow-sdist-smoke-${{ matrix.python-version }}"
           mkdir -p "${WORK_DIR}"
@@ -663,10 +758,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: "Install Core Python Dependencies"
+      - name: "Install Core Python Dependencies (Hash-Verified)"
         run: |
-          python3 -m pip install --upgrade pip
-          python3 -m pip install pyyaml
+          set -euo pipefail
+          python3 -m pip install --require-hashes -r requirements/runtime.txt
 
       - name: "Checkout Consumer Fleet: Networking (AWS)"
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -750,6 +845,7 @@ jobs:
     if: always()
     needs:
       - lint-workflows
+      - dependency-audit
       - python-tests
       - packaging-tests
       - rego-policy-tests
@@ -765,6 +861,7 @@ jobs:
       - name: "Evaluate Upstream Quality Gates"
         env:
           LINT_RESULT: ${{ needs.lint-workflows.result }}
+          DEP_AUDIT_RESULT: ${{ needs.dependency-audit.result }}
           PYTHON_RESULT: ${{ needs.python-tests.result }}
           PACKAGING_RESULT: ${{ needs.packaging-tests.result }}
           REGO_RESULT: ${{ needs.rego-policy-tests.result }}
@@ -778,6 +875,7 @@ jobs:
           echo "InfraFlow Aggregate Quality Gate Evaluation"
           echo "=========================================================="
           echo "Workflow Linting (lint-workflows):                   ${LINT_RESULT}"
+          echo "Dependency & Supply Chain Audit (dependency-audit):   ${DEP_AUDIT_RESULT}"
           echo "Python Test Suite (python-tests):                     ${PYTHON_RESULT}"
           echo "Packaging & Distribution (packaging-tests):           ${PACKAGING_RESULT}"
           echo "Rego Policy Suite (rego-policy-tests):                ${REGO_RESULT}"
@@ -789,6 +887,7 @@ jobs:
 
           FAILED=0
           for gate in "lint-workflows:${LINT_RESULT}" \
+                      "dependency-audit:${DEP_AUDIT_RESULT}" \
                       "python-tests:${PYTHON_RESULT}" \
                       "packaging-tests:${PACKAGING_RESULT}" \
                       "rego-policy-tests:${REGO_RESULT}" \
@@ -809,4 +908,4 @@ jobs:
             exit 1
           fi
 
-          echo "All 8 mandatory quality gates passed successfully. Aggregate status: SUCCESS."
+          echo "All 9 mandatory quality gates passed successfully. Aggregate status: SUCCESS."
