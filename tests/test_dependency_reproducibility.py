@@ -105,6 +105,7 @@ class TestDependencyReproducibility(unittest.TestCase):
                 "pip",
                 "install",
                 "--dry-run",
+                "--ignore-installed",
                 "--break-system-packages",
                 "--require-hashes",
                 "-r",

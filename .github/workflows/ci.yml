@@ -53,7 +53,7 @@ jobs:
           ZIZMOR_VER="1.32.0"
           ZIZMOR_SHA="bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b"
 
-          curl -sSfL -o zizmor.tar.gz "https://github.com/woodruffw/zizmor/releases/download/v${ZIZMOR_VER}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          curl -sSfL --retry 3 --retry-delay 2 -o zizmor.tar.gz "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VER}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
           echo "${ZIZMOR_SHA}  zizmor.tar.gz" | sha256sum -c -
 
           tar -xzf zizmor.tar.gz zizmor
@@ -81,12 +81,16 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: "Install Build & Dev Tooling (Hash-Verified)"
+      - name: "Install Build, Dev & Lock Tooling (Hash-Verified)"
         run: |
           set -euo pipefail
-          echo "::group::Installing Locked Build & Dev Tooling"
+          echo "::group::Installing Locked Build, Runtime, Dev & Lock Tooling"
           python3 -m pip install --require-hashes -r requirements/build.txt
+          python3 -m pip install --require-hashes -r requirements/runtime.txt
           python3 -m pip install --require-hashes -r requirements/dev.txt
+          python3 -m venv "${RUNNER_TEMP}/audit-tools-venv"
+          "${RUNNER_TEMP}/audit-tools-venv/bin/python" -m pip install --require-hashes -r requirements/lock.txt
+          echo "${RUNNER_TEMP}/audit-tools-venv/bin" >> "$GITHUB_PATH"
           echo "::endgroup::"
 
       - name: "Verify Lockfile Freshness & Synchronization"
@@ -175,8 +179,22 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: "Setup Python 3.12 for Lock & Audit Tooling"
+        uses: actions/setup-python@42375524e23c412d93fb67b491fce71c38 # v5.4.0
+        with:
+          python-version: "3.12"
+
+      - name: "Install Lock & Audit CLI Tooling (Hash-Verified)"
+        run: |
+          set -euo pipefail
+          echo "::group::Installing Locked Lock & Audit CLI Tooling"
+          python3 -m venv "${RUNNER_TEMP}/audit-tools-venv"
+          "${RUNNER_TEMP}/audit-tools-venv/bin/python" -m pip install --require-hashes -r requirements/lock.txt
+          echo "${RUNNER_TEMP}/audit-tools-venv/bin" >> "$GITHUB_PATH"
+          echo "::endgroup::"
+
       - name: "Setup Python Environment (${{ matrix.python-version }})"
-        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
+        uses: actions/setup-python@42375524e23c412d93fb67b491fce71c38 # v5.4.0
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -265,7 +283,7 @@ jobs:
           echo "::group::Downloading and verifying Zizmor v1.32.0"
           ZIZMOR_VER="1.32.0"
           ZIZMOR_SHA="bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b"
-          curl -sSfL -o /tmp/zizmor.tar.gz "https://github.com/woodruffw/zizmor/releases/download/v${ZIZMOR_VER}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          curl -sSfL --retry 3 --retry-delay 2 -o /tmp/zizmor.tar.gz "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VER}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
           echo "${ZIZMOR_SHA}  /tmp/zizmor.tar.gz" | sha256sum -c -
           mkdir -p "${RUNNER_TEMP}/bin"
           tar -xzf /tmp/zizmor.tar.gz -C "${RUNNER_TEMP}/bin" zizmor
@@ -279,6 +297,7 @@ jobs:
           set -euo pipefail
           echo "::group::Installing Hash-Verified Test Dependencies"
           python3 -m pip install --require-hashes -r requirements/build.txt
+          python3 -m pip install --require-hashes -r requirements/runtime.txt
           python3 -m pip install --require-hashes -r requirements/dev.txt
           echo "::endgroup::"
 
@@ -320,7 +339,7 @@ jobs:
           persist-credentials: false
 
       - name: "Setup Python Environment (${{ matrix.python-version }})"
-        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
+        uses: actions/setup-python@42375524e23c412d93fb67b491fce71c38 # v5.4.0
         with:
           python-version: ${{ matrix.python-version }}
 
