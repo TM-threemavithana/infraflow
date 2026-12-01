@@ -432,7 +432,7 @@ jobs:
           python3 -m venv "${VENV_DIR}"
           "${VENV_DIR}/bin/pip" install --require-hashes -r requirements/build.txt
           "${VENV_DIR}/bin/pip" install --require-hashes -r requirements/runtime.txt
-          "${VENV_DIR}/bin/pip" install --no-deps "${WHEEL_PATH}"
+          "${VENV_DIR}/bin/pip" install --no-deps --no-index "${WHEEL_PATH}"
 
           WORK_DIR="/tmp/infraflow-wheel-smoke-${{ matrix.python-version }}"
           mkdir -p "${WORK_DIR}"
@@ -477,7 +477,7 @@ jobs:
           python3 -m venv "${VENV_DIR}"
           "${VENV_DIR}/bin/pip" install --require-hashes -r requirements/build.txt
           "${VENV_DIR}/bin/pip" install --require-hashes -r requirements/runtime.txt
-          "${VENV_DIR}/bin/pip" install --no-deps "${SDIST_PATH}"
+          "${VENV_DIR}/bin/pip" install --no-deps --no-build-isolation --no-index "${SDIST_PATH}"
 
           WORK_DIR="/tmp/infraflow-sdist-smoke-${{ matrix.python-version }}"
           mkdir -p "${WORK_DIR}"
@@ -652,14 +652,19 @@ jobs:
         include:
           - module: "examples/cloud-free-module"
             name: "cloud-free-module"
+            requires_lockfile: "false"
           - module: "examples/aws-reference-module"
             name: "aws-reference-module"
+            requires_lockfile: "true"
           - module: "examples/azure-reference-module"
             name: "azure-reference-module"
+            requires_lockfile: "true"
           - module: "examples/gcp-reference-module"
             name: "gcp-reference-module"
+            requires_lockfile: "true"
           - module: "templates/consumer-repository/terraform"
             name: "consumer-repository-terraform"
+            requires_lockfile: "false"
     steps:
       - name: "Checkout Platform Source Code"
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -685,16 +690,31 @@ jobs:
         env:
           MODULE_DIR: ${{ matrix.module }}
           MODULE_NAME: ${{ matrix.name }}
+          REQUIRES_LOCKFILE: ${{ matrix.requires_lockfile }}
         run: |
           set -euo pipefail
           mkdir -p reports
+
+          LOCKFILE_PATH="${MODULE_DIR}/.terraform.lock.hcl"
+          LOCK_SHA_BEFORE=""
+          if [ "${REQUIRES_LOCKFILE}" = "true" ]; then
+            if [ ! -f "${LOCKFILE_PATH}" ]; then
+              echo "::error::Required Terraform lockfile is missing: ${LOCKFILE_PATH}"
+              exit 1
+            fi
+            LOCK_SHA_BEFORE=$(sha256sum "${LOCKFILE_PATH}" | awk '{print $1}')
+          fi
 
           echo "::group::Terraform Format Check (${MODULE_DIR})"
           terraform -chdir="${MODULE_DIR}" fmt -check -diff 2>&1 | tee "reports/terraform-fmt-${MODULE_NAME}.log"
           echo "::endgroup::"
 
           echo "::group::Terraform Init (${MODULE_DIR})"
-          terraform -chdir="${MODULE_DIR}" init -backend=false 2>&1 | tee "reports/terraform-init-${MODULE_NAME}.log"
+          if [ "${REQUIRES_LOCKFILE}" = "true" ]; then
+            terraform -chdir="${MODULE_DIR}" init -backend=false -lockfile=readonly 2>&1 | tee "reports/terraform-init-${MODULE_NAME}.log"
+          else
+            terraform -chdir="${MODULE_DIR}" init -backend=false 2>&1 | tee "reports/terraform-init-${MODULE_NAME}.log"
+          fi
           echo "::endgroup::"
 
           echo "::group::Terraform Validate (${MODULE_DIR})"
@@ -728,6 +748,25 @@ jobs:
 
           echo "Verified ${PASSED} passed Terraform tests with 0 failures and 0 skips in ${MODULE_DIR}."
           echo "::endgroup::"
+
+          if [ "${REQUIRES_LOCKFILE}" = "true" ]; then
+            echo "::group::Verifying Terraform Lockfile Integrity (${MODULE_DIR})"
+            if [ ! -f "${LOCKFILE_PATH}" ]; then
+              echo "::error::Required Terraform lockfile is missing after test execution: ${LOCKFILE_PATH}"
+              exit 1
+            fi
+            LOCK_SHA_AFTER=$(sha256sum "${LOCKFILE_PATH}" | awk '{print $1}')
+            if [ "${LOCK_SHA_BEFORE}" != "${LOCK_SHA_AFTER}" ]; then
+              echo "::error::Terraform lockfile ${LOCKFILE_PATH} changed during init/validate/test (before=${LOCK_SHA_BEFORE}, after=${LOCK_SHA_AFTER})."
+              exit 1
+            fi
+            git diff --exit-code -- "${LOCKFILE_PATH}"
+            echo "Verified ${LOCKFILE_PATH} remains unmodified (SHA256=${LOCK_SHA_AFTER})."
+            echo "::endgroup::"
+          elif [ -f "${LOCKFILE_PATH}" ]; then
+            echo "::error::Provider-free module ${MODULE_DIR} unexpectedly created ${LOCKFILE_PATH}."
+            exit 1
+          fi
 
       - name: "Upload Terraform Test Artifacts"
         if: always()

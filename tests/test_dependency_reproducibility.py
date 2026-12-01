@@ -37,23 +37,123 @@ class TestDependencyReproducibility(unittest.TestCase):
         if build_dir.exists():
             shutil.rmtree(build_dir, ignore_errors=True)
 
+    @staticmethod
+    def _resolve_venv_binary(venv_dir: Path, name: str) -> Path:
+        """Resolve an executable path inside a virtual environment across platforms."""
+        if sys.platform == "win32":
+            return venv_dir / "Scripts" / f"{name}.exe"
+        return venv_dir / "bin" / name
+
+    @classmethod
+    def _is_compatible_build_python(cls, python_bin: str) -> bool:
+        """Check Python >= 3.10 and availability of compatible build tooling packages."""
+        if not python_bin:
+            return False
+        resolved = python_bin if Path(python_bin).is_file() else shutil.which(python_bin)
+        if not resolved or not Path(resolved).is_file() or not os.access(resolved, os.X_OK):
+            return False
+        check_code = (
+            "import sys, build, setuptools, wheel, packaging, pyproject_hooks; "
+            "assert sys.version_info >= (3, 10); "
+            "assert hasattr(build, 'ProjectBuilder')"
+        )
+        try:
+            res = subprocess.run([resolved, "-c", check_code], capture_output=True)
+        except OSError:
+            return False
+        return res.returncode == 0
+
+    @classmethod
+    def _venv_python_candidates(cls, venv_dir: Path) -> list[str]:
+        """Return possible python executable paths inside a virtual environment."""
+        return [
+            str(cls._resolve_venv_binary(venv_dir, "python3")),
+            str(cls._resolve_venv_binary(venv_dir, "python")),
+        ]
+
     @classmethod
     def get_build_python(cls) -> str:
-        """Finds a Python interpreter that has the PyPA 'build' package installed."""
-        for candidate in [
-            sys.executable,
-            "/home/tharuka/projects/infraflow-phase4b-tools-venv/bin/python3",
-            str(REPO_ROOT.parent / "infraflow-phase4b-tools-venv" / "bin" / "python3"),
-        ]:
-            if not candidate or not (Path(candidate).is_file() or shutil.which(candidate)):
-                continue
-            res = subprocess.run(
-                [candidate, "-c", "import build; assert hasattr(build, 'ProjectBuilder')"],
-                capture_output=True,
+        """Finds a Python interpreter with compatible PEP 517 build tooling installed."""
+        explicit_python = os.environ.get("INFRAFLOW_BUILD_PYTHON")
+        if explicit_python:
+            if not cls._is_compatible_build_python(explicit_python):
+                raise AssertionError(
+                    f"INFRAFLOW_BUILD_PYTHON='{explicit_python}' is missing or lacks compatible build dependencies."
+                )
+            return explicit_python
+
+        tools_venv = os.environ.get("INFRAFLOW_TOOLS_VENV")
+        if tools_venv:
+            for venv_python in cls._venv_python_candidates(Path(tools_venv)):
+                if cls._is_compatible_build_python(venv_python):
+                    return venv_python
+            raise AssertionError(
+                f"INFRAFLOW_TOOLS_VENV='{tools_venv}' lacks a Python interpreter with compatible build dependencies."
             )
-            if res.returncode == 0:
+
+        candidates = [sys.executable]
+        if os.environ.get("VIRTUAL_ENV"):
+            candidates.extend(cls._venv_python_candidates(Path(os.environ["VIRTUAL_ENV"])))
+        for venv_name in (".venv", "venv"):
+            candidates.extend(cls._venv_python_candidates(REPO_ROOT / venv_name))
+        which_py = shutil.which("python3")
+        if which_py:
+            candidates.append(which_py)
+
+        for candidate in candidates:
+            if cls._is_compatible_build_python(candidate):
                 return candidate
-        return sys.executable
+
+        raise AssertionError(
+            "No Python interpreter with compatible build dependencies "
+            "(build, setuptools, wheel, packaging, pyproject_hooks) found. "
+            "Install requirements/build.txt or set INFRAFLOW_BUILD_PYTHON / INFRAFLOW_TOOLS_VENV."
+        )
+
+    @staticmethod
+    def _is_runnable_tool(tool_path: Path) -> bool:
+        """Return True when tool_path is an executable binary that exits 0 on --version."""
+        if not tool_path.is_file() or not os.access(tool_path, os.X_OK):
+            return False
+        try:
+            res = subprocess.run([str(tool_path), "--version"], capture_output=True, text=True)
+        except OSError:
+            return False
+        return res.returncode == 0
+
+    @classmethod
+    def find_cli_tool(cls, tool_name: str, env_var: str) -> str | None:
+        """Portably locate and verify a CLI tool from explicit overrides, active/local venvs, or PATH."""
+        explicit_bin = os.environ.get(env_var)
+        if explicit_bin:
+            if not cls._is_runnable_tool(Path(explicit_bin)):
+                raise AssertionError(f"{env_var}='{explicit_bin}' is not a valid runnable {tool_name} binary.")
+            return explicit_bin
+
+        tools_venv = os.environ.get("INFRAFLOW_TOOLS_VENV")
+        if tools_venv:
+            venv_bin = cls._resolve_venv_binary(Path(tools_venv), tool_name)
+            if not cls._is_runnable_tool(venv_bin):
+                raise AssertionError(
+                    f"INFRAFLOW_TOOLS_VENV='{tools_venv}' does not contain a runnable {tool_name} binary."
+                )
+            return str(venv_bin)
+
+        candidates = []
+        which_bin = shutil.which(tool_name)
+        if which_bin:
+            candidates.append(Path(which_bin))
+        exe_name = f"{tool_name}.exe" if sys.platform == "win32" else tool_name
+        candidates.append(Path(sys.executable).parent / exe_name)
+        if os.environ.get("VIRTUAL_ENV"):
+            candidates.append(cls._resolve_venv_binary(Path(os.environ["VIRTUAL_ENV"]), tool_name))
+        for venv_name in (".venv", "venv"):
+            candidates.append(cls._resolve_venv_binary(REPO_ROOT / venv_name, tool_name))
+
+        for candidate in candidates:
+            if cls._is_runnable_tool(candidate):
+                return str(candidate)
+        return None
 
     def test_01_lock_files_exist_and_non_empty(self):
         """1. Verify that all 4 layered lockfiles exist, are non-empty, and readable."""
@@ -284,12 +384,9 @@ class TestDependencyReproducibility(unittest.TestCase):
 
     def test_14_dependency_vulnerability_scanning_executes_successfully(self):
         """14. Verify dependency vulnerability scanning executes with 0 known vulnerabilities across all 4 lockfiles."""
-        pip_audit_bin = shutil.which("pip-audit")
-        if not pip_audit_bin and Path("/home/tharuka/projects/infraflow-phase4b-tools-venv/bin/pip-audit").exists():
-            pip_audit_bin = "/home/tharuka/projects/infraflow-phase4b-tools-venv/bin/pip-audit"
-
+        pip_audit_bin = self.find_cli_tool("pip-audit", "INFRAFLOW_PIP_AUDIT")
         if not pip_audit_bin:
-            self.skipTest("pip-audit not installed in current environment")
+            self.skipTest("pip-audit not found in PATH or configured virtualenvs")
 
         for lock_file in [self.runtime_txt, self.dev_txt, self.build_txt, self.lock_txt]:
             cmd = [pip_audit_bin, "-r", str(lock_file), "--strict"]
@@ -307,12 +404,9 @@ class TestDependencyReproducibility(unittest.TestCase):
 
     def test_15_cyclonedx_sbom_generation_and_schema_conformance(self):
         """15. Verify InfraFlow runtime dependency SBOM generation, schema conformance, and explicit scope boundaries."""
-        pip_audit_bin = shutil.which("pip-audit")
-        if not pip_audit_bin and Path("/home/tharuka/projects/infraflow-phase4b-tools-venv/bin/pip-audit").exists():
-            pip_audit_bin = "/home/tharuka/projects/infraflow-phase4b-tools-venv/bin/pip-audit"
-
+        pip_audit_bin = self.find_cli_tool("pip-audit", "INFRAFLOW_PIP_AUDIT")
         if not pip_audit_bin:
-            self.skipTest("pip-audit not installed in current environment")
+            self.skipTest("pip-audit not found in PATH or configured virtualenvs")
 
         with tempfile.NamedTemporaryFile("w", suffix=".cdx.json", delete=False) as f:
             sbom_path = f.name
@@ -359,11 +453,13 @@ class TestDependencyReproducibility(unittest.TestCase):
         self.assertTrue(self.lock_script.exists())
         self.assertTrue(os.access(self.lock_script, os.X_OK))
 
-        pip_compile_bin = shutil.which("pip-compile")
-        if not pip_compile_bin and Path("/home/tharuka/projects/infraflow-phase4b-tools-venv/bin/pip-compile").exists():
-            env = dict(os.environ, PATH=f"/home/tharuka/projects/infraflow-phase4b-tools-venv/bin:{os.environ['PATH']}")
-        else:
-            env = os.environ.copy()
+        pip_compile_bin = self.find_cli_tool("pip-compile", "INFRAFLOW_PIP_COMPILE")
+        if not pip_compile_bin:
+            self.skipTest("pip-compile not found in PATH or configured virtualenvs")
+
+        env = os.environ.copy()
+        env["INFRAFLOW_PIP_COMPILE"] = pip_compile_bin
+        env["PATH"] = f"{Path(pip_compile_bin).parent}{os.pathsep}{env.get('PATH', '')}"
 
         cmd = [str(self.lock_script), "--check"]
         res = subprocess.run(cmd, capture_output=True, text=True, cwd=str(REPO_ROOT), env=env)
