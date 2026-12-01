@@ -1,5 +1,6 @@
 -r runtime.txt
 unittest-xml-reporting>=3.2.0,<5.0.0
+coverage>=7.6.0,<7.17.0
 build>=1.2.0,<2.0.0
 wheel>=0.43.0,<1.0.0
 setuptools>=69.0.0,<85.0.0
