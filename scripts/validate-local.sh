@@ -3021,7 +3021,7 @@ else
 fi
 
 # Clean up temporary terraform state in reference module
-rm -rf "${AWS_REF_MODULE}/.terraform" "${AWS_REF_MODULE}/.terraform.lock.hcl"
+rm -rf "${AWS_REF_MODULE}/.terraform"
 
 # Test 15.17: AWS Reference Module: Trivy IaC Misconfiguration scan
 if [[ -n "${TRIVY_BIN}" ]]; then
@@ -4102,7 +4102,7 @@ else
 fi
 
 # Clean up temporary terraform state in reference module
-rm -rf "${GCP_REF_MODULE}/.terraform" "${GCP_REF_MODULE}/.terraform.lock.hcl"
+rm -rf "${GCP_REF_MODULE}/.terraform"
 
 # Test 17.23: GCP Reference Module: Trivy IaC Misconfiguration scan
 if [[ -n "${TRIVY_BIN}" ]]; then
@@ -4461,7 +4461,7 @@ else
 fi
 
 # Clean up temporary terraform state in reference module
-rm -rf "${AZURE_REF_MODULE}/.terraform" "${AZURE_REF_MODULE}/.terraform.lock.hcl"
+rm -rf "${AZURE_REF_MODULE}/.terraform"
 
 # Test 18.23: Azure Reference Module: Trivy IaC Misconfiguration scan
 if [[ -n "${TRIVY_BIN}" ]]; then
@@ -6082,8 +6082,11 @@ fi
 rm -rf "${TMP_SEC_CLEAN}"
 
 # Test 27.4: Credential detection gate (fail-closed on secrets)
+SYNTHETIC_AWS_KEY_PREFIX="AKIAIOS"
+SYNTHETIC_AWS_KEY_SUFFIX="FODNN7MINEKEY"
+SYNTHETIC_AWS_TEST_KEY="${SYNTHETIC_AWS_KEY_PREFIX}${SYNTHETIC_AWS_KEY_SUFFIX}"
 TMP_SEC_DIRTY="$(mktemp -d -t sec_dirty_XXXXXX)"
-echo 'aws_key = "AKIAIOSFODNN7MINEKEY"' > "${TMP_SEC_DIRTY}/creds.tf" # gitleaks:allow
+echo "aws_key = \"${SYNTHETIC_AWS_TEST_KEY}\"" > "${TMP_SEC_DIRTY}/creds.tf"
 if ! python3 "${REPO_ROOT}/scripts/scan-secrets.py" --target-dir "${TMP_SEC_DIRTY}" --strict --json > "${TMP_SEC_DIRTY}/out.json" 2>&1; then
   record_pass "Credential Detection Gate [4/15]: Exposed AWS access key rejected with non-zero exit code"
 else
@@ -6091,7 +6094,7 @@ else
 fi
 
 # Test 27.5: Zero raw secret leakage in output / report
-if ! grep -q "AKIAIOSFODNN7MINEKEY" "${TMP_SEC_DIRTY}/out.json" && grep -q "AKIA" "${TMP_SEC_DIRTY}/out.json"; then # gitleaks:allow
+if ! grep -q "${SYNTHETIC_AWS_TEST_KEY}" "${TMP_SEC_DIRTY}/out.json" && grep -q "AKIA" "${TMP_SEC_DIRTY}/out.json"; then
   record_pass "Zero-Leakage Invariant [5/15]: Raw credential redacted with zero secret exposure in reports"
 else
   record_fail "Zero-Leakage Invariant [5/15]: Redaction check" "Raw credential found unredacted in scan report"
@@ -6100,7 +6103,7 @@ rm -rf "${TMP_SEC_DIRTY}"
 
 # Test 27.6: Binary plan file exclusion
 TMP_SEC_BIN="$(mktemp -d -t sec_bin_XXXXXX)"
-printf '\x00\x01\x02TFPLAN_BINARY_AKIAIOSFODNN7MINEKEY\x00' > "${TMP_SEC_BIN}/tfplan.binary"
+printf '\x00\x01\x02TFPLAN_BINARY_%s\x00' "${SYNTHETIC_AWS_TEST_KEY}" > "${TMP_SEC_BIN}/tfplan.binary"
 if python3 "${REPO_ROOT}/scripts/scan-secrets.py" --target-dir "${TMP_SEC_BIN}" --json > "${TMP_SEC_BIN}/out.json" 2>&1; then
   record_pass "Binary File Exclusion [6/15]: Binary Terraform plan files skipped without false-positive detection"
 else

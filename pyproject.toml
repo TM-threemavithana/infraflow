@@ -25,13 +25,15 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
 ]
 dependencies = [
-    "pyyaml>=6.0",
-    "cryptography>=41.0.0",
+    "pyyaml>=6.0.1,<7.0.0",
+    "cryptography>=41.0.7,<51.0.0",
+    "pycparser>=2.21,<3.12",
+    "typing-extensions>=4.13.2,<5.0.0",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "unittest-xml-reporting",
+    "unittest-xml-reporting>=3.2.0,<5.0.0",
 ]
 
 [project.scripts]

@@ -75,6 +75,22 @@ from infraflow.resources import (
 class TestStandalonePackaging(unittest.TestCase):
     """23-dimension verification of standalone packaging and CLI operations."""
 
+    @staticmethod
+    def _install_hash_locked_requirements(pip_bin: Path, req_files: tuple, env_label: str) -> None:
+        """Install hash-locked build and runtime dependencies into an isolated venv."""
+        for req_file in req_files:
+            res = subprocess.run(
+                [str(pip_bin), "install", "--require-hashes", "-r", str(req_file)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if res.returncode != 0:
+                raise RuntimeError(
+                    f"Failed to install {req_file.name} into {env_label}:\n"
+                    f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+                )
+
     @classmethod
     def setUpClass(cls):
         """Builds clean wheel and sdist into an isolated temporary workspace."""
@@ -118,15 +134,15 @@ class TestStandalonePackaging(unittest.TestCase):
         cls.sdist_path = sdists[0]
 
         # 2. Create isolated virtual environment
-        # 2. Create isolated virtual environments for wheel and sdist
+        # 2. Create genuinely isolated virtual environments (no system site-packages inheritance)
         cls.wheel_venv_dir = cls.work_dir / "wheel_venv"
         cls.venv_dir = cls.wheel_venv_dir  # Preserved for backward-compatibility
-        venv.create(str(cls.wheel_venv_dir), system_site_packages=True, with_pip=True)
+        venv.create(str(cls.wheel_venv_dir), system_site_packages=False, with_pip=True)
 
         cls.sdist_venv_dir = cls.work_dir / "sdist_venv"
-        venv.create(str(cls.sdist_venv_dir), system_site_packages=True, with_pip=True)
+        venv.create(str(cls.sdist_venv_dir), system_site_packages=False, with_pip=True)
 
-        # Determine wheel venv binaries
+        # Determine wheel and sdist venv binaries
         if sys.platform == "win32":
             cls.venv_python = cls.wheel_venv_dir / "Scripts" / "python.exe"
             cls.venv_pip = cls.wheel_venv_dir / "Scripts" / "pip.exe"
@@ -144,9 +160,16 @@ class TestStandalonePackaging(unittest.TestCase):
             cls.sdist_pip = cls.sdist_venv_dir / "bin" / "pip"
             cls.sdist_cli = cls.sdist_venv_dir / "bin" / "infraflow"
 
-        # Install wheel into wheel_venv
+        req_files = (
+            REPO_ROOT / "requirements" / "build.txt",
+            REPO_ROOT / "requirements" / "runtime.txt",
+        )
+        cls._install_hash_locked_requirements(cls.venv_pip, req_files, "wheel_venv")
+        cls._install_hash_locked_requirements(cls.sdist_pip, req_files, "sdist_venv")
+
+        # Install wheel into isolated wheel_venv without network index access
         install_res = subprocess.run(
-            [str(cls.venv_pip), "install", "--force-reinstall", "--no-deps", str(cls.wheel_path)],
+            [str(cls.venv_pip), "install", "--force-reinstall", "--no-deps", "--no-index", str(cls.wheel_path)],
             capture_output=True,
             text=True,
             check=False,
@@ -154,9 +177,17 @@ class TestStandalonePackaging(unittest.TestCase):
         if install_res.returncode != 0:
             raise RuntimeError(f"Failed to install wheel in venv:\n{install_res.stderr}\n{install_res.stdout}")
 
-        # Install sdist into sdist_venv
+        # Install sdist into isolated sdist_venv without build isolation or network index access
         install_sdist_res = subprocess.run(
-            [str(cls.sdist_pip), "install", "--force-reinstall", "--no-deps", str(cls.sdist_path)],
+            [
+                str(cls.sdist_pip),
+                "install",
+                "--force-reinstall",
+                "--no-deps",
+                "--no-build-isolation",
+                "--no-index",
+                str(cls.sdist_path),
+            ],
             capture_output=True,
             text=True,
             check=False,
@@ -341,6 +372,8 @@ class TestStandalonePackaging(unittest.TestCase):
     # --------------------------------------------------------------------------
     def test_10_clean_venv_wheel_installation(self):
         """Test 10: Wheel installs cleanly via pip into an isolated virtual environment."""
+        pyvenv_cfg = (self.wheel_venv_dir / "pyvenv.cfg").read_text(encoding="utf-8")
+        self.assertIn("include-system-site-packages = false", pyvenv_cfg.lower())
         self.assertTrue(self.venv_cli.is_file(), f"Installed CLI entrypoint missing: {self.venv_cli}")
         res = subprocess.run(
             [str(self.venv_python), "-c", "import infraflow; print(infraflow.__file__)"],
@@ -605,6 +638,9 @@ class TestStandalonePackaging(unittest.TestCase):
 
     def test_26_clean_venv_sdist_installation_and_smoke_suite(self):
         """Test 26: Sdist installation supports complete CLI smoke test suite outside repository."""
+        pyvenv_cfg = (self.sdist_venv_dir / "pyvenv.cfg").read_text(encoding="utf-8")
+        self.assertIn("include-system-site-packages = false", pyvenv_cfg.lower())
+
         # 1. Version
         res = self._run_sdist_cli(["--version"], expect_returncode=0)
         self.assertIn("0.8.0", res.stdout)
