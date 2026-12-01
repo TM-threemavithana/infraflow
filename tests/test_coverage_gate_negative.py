@@ -43,6 +43,68 @@ class TestCoverageGateAndNegativeScenarios(unittest.TestCase):
     def tearDown(self):
         self.tmp_obj.cleanup()
 
+    def _valid_payload(
+        self,
+        num_statements: int = 100,
+        covered_lines: int = 80,
+        num_branches: int = 20,
+        covered_branches: int = 16,
+    ) -> dict:
+        missing_lines = num_statements - covered_lines
+        missing_branches = num_branches - covered_branches
+        stmt_pct = (100.0 * covered_lines / num_statements) if num_statements else 100.0
+        branch_pct = (100.0 * covered_branches / num_branches) if num_branches else 100.0
+        comb_pct = 100.0 * (covered_lines + covered_branches) / (num_statements + num_branches)
+        return {
+            "meta": {
+                "format": 3,
+                "version": "7.16.2",
+                "branch_coverage": True,
+                "show_contexts": False,
+            },
+            "files": {
+                "pkg/mod.py": {
+                    "summary": {
+                        "num_statements": num_statements,
+                        "covered_lines": covered_lines,
+                        "missing_lines": missing_lines,
+                        "num_branches": num_branches,
+                        "covered_branches": covered_branches,
+                        "missing_branches": missing_branches,
+                        "percent_statements_covered": stmt_pct,
+                        "percent_branches_covered": branch_pct,
+                        "percent_covered": comb_pct,
+                    }
+                }
+            },
+            "totals": {
+                "num_statements": num_statements,
+                "covered_lines": covered_lines,
+                "missing_lines": missing_lines,
+                "num_branches": num_branches,
+                "covered_branches": covered_branches,
+                "missing_branches": missing_branches,
+                "percent_statements_covered": stmt_pct,
+                "percent_branches_covered": branch_pct,
+                "percent_covered": comb_pct,
+            },
+        }
+
+    def _assert_rejected(self, payload_obj_or_raw, expected_substr: str = "", min_cov: float = 75.0, metric: str = "combined"):
+        path = self.tmp / f"case_{abs(hash(str(payload_obj_or_raw)))}.json"
+        if isinstance(payload_obj_or_raw, str):
+            path.write_text(payload_obj_or_raw, encoding="utf-8")
+        else:
+            path.write_text(json.dumps(payload_obj_or_raw), encoding="utf-8")
+        ok, _, errs = runner_mod.evaluate_coverage_gate(str(path), min_coverage=min_cov, metric=metric)
+        self.assertFalse(ok, f"Expected failure for payload: {payload_obj_or_raw}")
+        self.assertTrue(errs, "Expected non-empty error list")
+        if expected_substr:
+            self.assertTrue(
+                any(expected_substr.lower() in e.lower() for e in errs),
+                f"Expected '{expected_substr}' in errors {errs}",
+            )
+
     def test_evaluate_coverage_gate_fail_closed_cases(self):
         # 1. Missing coverage JSON fails closed
         ok_miss, _, errs_miss = runner_mod.evaluate_coverage_gate(
@@ -59,40 +121,23 @@ class TestCoverageGateAndNegativeScenarios(unittest.TestCase):
         self.assertFalse(ok_corrupt)
         self.assertTrue(any("malformed" in e.lower() for e in errs_corrupt))
 
-        # 3. Missing totals / invalid field / zero statements / NaN fails closed
-        bad_schema = self.tmp / "bad-schema.json"
-        bad_schema.write_text(json.dumps({"files": {}}), encoding="utf-8")
-        ok_bs, _, _ = runner_mod.evaluate_coverage_gate(str(bad_schema), min_coverage=75.0)
-        self.assertFalse(ok_bs)
+        # 3. Missing totals / zero statements fail closed
+        self._assert_rejected({"files": self._valid_payload()["files"]}, "missing 'totals'")
 
-        zero_stmts = self.tmp / "zero-stmts.json"
-        zero_stmts.write_text(
-            json.dumps({"totals": {"num_statements": 0, "covered_lines": 0, "percent_covered": 0.0}}),
-            encoding="utf-8",
-        )
-        ok_zero, _, errs_zero = runner_mod.evaluate_coverage_gate(str(zero_stmts), min_coverage=75.0)
-        self.assertFalse(ok_zero)
-        self.assertTrue(any("0 statements" in e for e in errs_zero))
+        zero_stmts = self._valid_payload()
+        zero_stmts["totals"].update({
+            "num_statements": 0,
+            "covered_lines": 0,
+            "missing_lines": 0,
+            "percent_statements_covered": 0.0,
+            "percent_covered": 0.0,
+        })
+        self._assert_rejected(zero_stmts, ">= 1")
 
-        # 4. Below-threshold fails closed
+        # 4. Below-threshold fails closed and --verify-coverage-json agrees
+        low_payload = self._valid_payload(num_statements=100, covered_lines=70, num_branches=20, covered_branches=10)
         low_cov = self.tmp / "low.json"
-        low_cov.write_text(
-            json.dumps({
-                "totals": {
-                    "num_statements": 100,
-                    "covered_lines": 70,
-                    "missing_lines": 30,
-                    "num_branches": 20,
-                    "covered_branches": 10,
-                    "missing_branches": 10,
-                    "percent_statements_covered": 70.0,
-                    "percent_branches_covered": 50.0,
-                    "percent_covered": 66.67,
-                },
-                "files": {"pkg/mod.py": {"summary": {"num_statements": 100, "missing_lines": 30, "num_branches": 20, "percent_covered": 66.67}}},
-            }),
-            encoding="utf-8",
-        )
+        low_cov.write_text(json.dumps(low_payload), encoding="utf-8")
         ok_low, summary_low, errs_low = runner_mod.evaluate_coverage_gate(str(low_cov), min_coverage=75.0, metric="combined")
         self.assertFalse(ok_low)
         self.assertFalse(summary_low["passed"])
@@ -113,6 +158,151 @@ class TestCoverageGateAndNegativeScenarios(unittest.TestCase):
             text=True,
         )
         self.assertEqual(res_cli_pass.returncode, 0)
+
+    def test_consistency_validation_rejects_tampered_and_contradictory_reports(self):
+        # 1. Claimed 100% coverage with zero covered statements
+        fake_100 = self._valid_payload(num_statements=100, covered_lines=0, num_branches=20, covered_branches=0)
+        fake_100["totals"]["percent_statements_covered"] = 100.0
+        fake_100["totals"]["percent_branches_covered"] = 100.0
+        fake_100["totals"]["percent_covered"] = 100.0
+        self._assert_rejected(fake_100, "inconsistent", min_cov=75.0)
+
+        # 2. Negative counts across statement and branch counters
+        for field in ("num_statements", "covered_lines", "missing_lines", "num_branches", "covered_branches", "missing_branches"):
+            neg = self._valid_payload()
+            neg["totals"][field] = -1
+            self._assert_rejected(neg, field)
+
+        # 3. Covered counts exceeding totals
+        over_stmt = self._valid_payload(num_statements=10, covered_lines=10, num_branches=4, covered_branches=2)
+        over_stmt["totals"]["covered_lines"] = 11
+        self._assert_rejected(over_stmt, "covered_lines")
+
+        over_br = self._valid_payload(num_statements=10, covered_lines=8, num_branches=4, covered_branches=4)
+        over_br["totals"]["covered_branches"] = 5
+        self._assert_rejected(over_br, "covered_branches")
+
+        # 4. Fractional and boolean counts rejected
+        for bad_val in (True, False, 10.5, "10"):
+            for field in ("num_statements", "covered_lines", "missing_lines", "num_branches", "covered_branches", "missing_branches"):
+                bad_cnt = self._valid_payload()
+                bad_cnt["totals"][field] = bad_val
+                self._assert_rejected(bad_cnt, "integer")
+
+        # 5. Missing required branch evidence rejected for combined metric
+        no_meta_branch = self._valid_payload()
+        no_meta_branch["meta"]["branch_coverage"] = False
+        self._assert_rejected(no_meta_branch, "branch instrumentation evidence")
+
+        no_meta_obj = self._valid_payload()
+        del no_meta_obj["meta"]
+        self._assert_rejected(no_meta_obj, "branch instrumentation evidence")
+
+        for br_field in ("num_branches", "covered_branches", "missing_branches", "percent_branches_covered"):
+            missing_br = self._valid_payload()
+            del missing_br["totals"][br_field]
+            self._assert_rejected(missing_br, br_field)
+
+        # 6. Inconsistent missing counts rejected
+        bad_miss_lines = self._valid_payload(num_statements=100, covered_lines=80, num_branches=20, covered_branches=16)
+        bad_miss_lines["totals"]["missing_lines"] = 19
+        self._assert_rejected(bad_miss_lines, "missing_lines")
+
+        bad_miss_br = self._valid_payload(num_statements=100, covered_lines=80, num_branches=20, covered_branches=16)
+        bad_miss_br["totals"]["missing_branches"] = 5
+        self._assert_rejected(bad_miss_br, "missing_branches")
+
+        # 7. NaN and Infinity percentages rejected (valid JSON tokens emitted by Python or hand-crafted strings)
+        for token in ("NaN", "Infinity", "-Infinity"):
+            raw_nan = json.dumps(self._valid_payload()).replace(
+                f'"percent_covered": {self._valid_payload()["totals"]["percent_covered"]}',
+                f'"percent_covered": {token}',
+            )
+            self._assert_rejected(raw_nan, "finite")
+
+        out_of_range = self._valid_payload()
+        out_of_range["totals"]["percent_covered"] = 100.5
+        self._assert_rejected(out_of_range, "out-of-range")
+
+        # 8. Subtle reported vs calculated percentage mismatch (exceeding rounding tolerance)
+        inconsistent_comb = self._valid_payload(num_statements=100, covered_lines=70, num_branches=20, covered_branches=10)
+        # Actual combined is 66.6667%; claiming 75.50% must fail even though threshold is 75.0%
+        inconsistent_comb["totals"]["percent_covered"] = 75.5
+        self._assert_rejected(inconsistent_comb, "inconsistent percent_covered", min_cov=75.0)
+
+        inconsistent_stmt = self._valid_payload(num_statements=100, covered_lines=80, num_branches=20, covered_branches=16)
+        inconsistent_stmt["totals"]["percent_statements_covered"] = 85.0
+        self._assert_rejected(inconsistent_stmt, "inconsistent percent_statements_covered")
+
+        inconsistent_br = self._valid_payload(num_statements=100, covered_lines=80, num_branches=20, covered_branches=16)
+        inconsistent_br["totals"]["percent_branches_covered"] = 90.0
+        self._assert_rejected(inconsistent_br, "inconsistent percent_branches_covered")
+
+        # 9. Missing or empty files inventory rejected
+        no_files = self._valid_payload()
+        del no_files["files"]
+        self._assert_rejected(no_files, "files")
+
+        empty_files = self._valid_payload()
+        empty_files["files"] = {}
+        self._assert_rejected(empty_files, "files")
+
+        bad_file_entry = self._valid_payload()
+        bad_file_entry["files"]["pkg/mod.py"] = {}
+        self._assert_rejected(bad_file_entry, "summary")
+
+    def test_genuine_coverage_json_with_branches_and_branch_free_modules(self):
+        # Generate real coverage.py JSON on a genuinely branch-free module with branch = true
+        pkg_bf = self.tmp / "bf_pkg"
+        pkg_bf.mkdir()
+        (pkg_bf / "__init__.py").write_text("", encoding="utf-8")
+        (pkg_bf / "pure.py").write_text(
+            "CONST = 10\n"
+            "def add_const(val: int) -> int:\n"
+            "    return val + CONST\n",
+            encoding="utf-8",
+        )
+        tests_bf = self.tmp / "tests_bf"
+        tests_bf.mkdir()
+        (tests_bf / "test_pure.py").write_text(
+            "import unittest\n"
+            "from bf_pkg.pure import add_const\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_add(self):\n"
+            "        self.assertEqual(add_const(5), 15)\n",
+            encoding="utf-8",
+        )
+        rc_bf = self.tmp / "cov_bf.ini"
+        rc_bf.write_text("[run]\nbranch = true\nsource = bf_pkg\n", encoding="utf-8")
+        reports_bf = self.tmp / "reports_bf"
+
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(self.tmp)
+        res = subprocess.run(
+            [
+                sys.executable, str(RUNNER_PATH),
+                "--tests-dir", str(tests_bf),
+                "--reports-dir", str(reports_bf),
+                "--python-version", "3.12",
+                "--coverage",
+                "--coverage-rcfile", str(rc_bf),
+                "--min-coverage", "100.0",
+            ],
+            cwd=str(self.tmp),
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, f"Genuine branch-free coverage run failed:\n{res.stdout}\n{res.stderr}")
+        ok, summary, errs = runner_mod.evaluate_coverage_gate(
+            str(reports_bf / "coverage.json"),
+            min_coverage=100.0,
+            metric="combined",
+        )
+        self.assertTrue(ok, f"Expected pass on genuine branch-free coverage.json: {errs}")
+        self.assertEqual(summary["num_branches"], 0)
+        self.assertEqual(summary["branch_percent"], 100.0)
+        self.assertEqual(summary["combined_percent"], 100.0)
 
     def test_isolated_end_to_end_coverage_runner_pass_and_negative_gates(self):
         # Create isolated mini package + tests in temp directory

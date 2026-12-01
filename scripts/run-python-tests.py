@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 
 DEFAULT_COVERAGE_METRIC = "combined"
+COVERAGE_PERCENT_TOLERANCE = 0.005
 
 
 class PrecisionTestResult(unittest.TextTestResult):
@@ -43,17 +44,71 @@ class PrecisionTestRunner(unittest.TextTestRunner):
     resultclass = PrecisionTestResult
 
 
+def _validate_int_field(
+    mapping: Dict[str, Any], field: str, context: str, *, minimum: int = 0
+) -> Tuple[Optional[int], Optional[str]]:
+    """Validates a required non-boolean integer field with a lower bound."""
+    if field not in mapping:
+        return None, f"Missing required integer field '{context}.{field}' in coverage report."
+    val = mapping[field]
+    if isinstance(val, bool) or not isinstance(val, int):
+        return None, f"Field '{context}.{field}' must be an integer (not {type(val).__name__})."
+    if val < minimum:
+        return None, f"Field '{context}.{field}' must be >= {minimum}, got {val}."
+    return val, None
+
+
+def _validate_percent_field(
+    mapping: Dict[str, Any], field: str, context: str
+) -> Tuple[Optional[float], Optional[str]]:
+    """Validates a required finite numeric percentage within [0.0, 100.0]."""
+    if field not in mapping:
+        return None, f"Missing required percentage field '{context}.{field}' in coverage report."
+    val = mapping[field]
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+        return None, f"Field '{context}.{field}' must be a finite number."
+    fval = float(val)
+    if fval < 0.0 or fval > 100.0:
+        return None, f"Out-of-range percentage '{context}.{field}': {fval}"
+    return fval, None
+
+
+def _validate_file_inventory(data: Dict[str, Any]) -> Tuple[int, Optional[str]]:
+    """Validates that the coverage report contains a non-empty valid files inventory."""
+    files_map = data.get("files")
+    if not isinstance(files_map, dict) or not files_map:
+        return 0, "Invalid or empty 'files' inventory in coverage report."
+
+    for fname, entry in files_map.items():
+        if not isinstance(fname, str) or not fname.strip():
+            return 0, "Coverage 'files' inventory contains an empty or non-string file path."
+        if not isinstance(entry, dict) or not isinstance(entry.get("summary"), dict):
+            return 0, f"Coverage entry for '{fname}' is missing a valid 'summary' object."
+        fs = entry["summary"]
+        f_stmts, err = _validate_int_field(fs, "num_statements", f"files[{fname}].summary", minimum=0)
+        if err or f_stmts is None:
+            return 0, err
+        f_cov, err = _validate_int_field(fs, "covered_lines", f"files[{fname}].summary", minimum=0)
+        if err or f_cov is None:
+            return 0, err
+        if f_cov > f_stmts:
+            return 0, f"Coverage entry '{fname}' covered_lines ({f_cov}) exceeds num_statements ({f_stmts})."
+
+    return len(files_map), None
+
+
 def evaluate_coverage_gate(
     coverage_json_path: str,
     min_coverage: Optional[float] = None,
     metric: str = DEFAULT_COVERAGE_METRIC,
 ) -> Tuple[bool, Dict[str, Any], List[str]]:
     """
-    Validates generated coverage.json evidence and enforces minimum coverage fail-closed.
+    Validates generated coverage.json schema and mathematical consistency fail-closed,
+    and enforces minimum coverage against independently calculated coverage.
 
     metric:
-      - "combined": statement + branch coverage (`totals.percent_covered`)
-      - "statement": statement-only coverage (`totals.percent_statements_covered`)
+      - "combined": 100 * (covered_lines + covered_branches) / (num_statements + num_branches)
+      - "statement": 100 * covered_lines / num_statements
     """
     errors: List[str] = []
     path = Path(coverage_json_path)
@@ -72,56 +127,123 @@ def evaluate_coverage_gate(
     if not isinstance(data, dict) or not isinstance(data.get("totals"), dict):
         return False, {}, [f"Invalid coverage JSON schema in '{coverage_json_path}': missing 'totals' object."]
 
+    files_measured, inv_err = _validate_file_inventory(data)
+    if inv_err:
+        return False, {}, [inv_err]
+
     totals = data["totals"]
-    required_numeric = ("num_statements", "covered_lines", "percent_covered")
-    for field in required_numeric:
-        val = totals.get(field)
-        if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(val):
-            return False, {}, [f"Invalid or missing numeric field 'totals.{field}' in coverage report."]
 
-    num_statements = int(totals["num_statements"])
-    if num_statements <= 0:
-        return False, {}, ["Coverage report measured 0 statements; cannot verify coverage."]
+    num_statements, err = _validate_int_field(totals, "num_statements", "totals", minimum=1)
+    if err or num_statements is None:
+        return False, {}, [err or "Invalid totals.num_statements"]
 
-    covered_lines = int(totals["covered_lines"])
-    num_branches = int(totals.get("num_branches", 0))
-    covered_branches = int(totals.get("covered_branches", 0))
-    stmt_pct = float(
-        totals.get(
-            "percent_statements_covered",
-            (covered_lines / num_statements * 100.0) if num_statements else 0.0,
-        )
+    covered_lines, err = _validate_int_field(totals, "covered_lines", "totals", minimum=0)
+    if err or covered_lines is None:
+        return False, {}, [err or "Invalid totals.covered_lines"]
+    if covered_lines > num_statements:
+        return False, {}, [
+            f"Inconsistent statement counts: covered_lines ({covered_lines}) > num_statements ({num_statements})."
+        ]
+
+    missing_lines, err = _validate_int_field(totals, "missing_lines", "totals", minimum=0)
+    if err or missing_lines is None:
+        return False, {}, [err or "Invalid totals.missing_lines"]
+    if missing_lines != (num_statements - covered_lines):
+        return False, {}, [
+            f"Inconsistent missing_lines ({missing_lines}) != num_statements ({num_statements}) - covered_lines ({covered_lines})."
+        ]
+
+    reported_stmt_pct, err = _validate_percent_field(totals, "percent_statements_covered", "totals")
+    if err or reported_stmt_pct is None:
+        return False, {}, [err or "Invalid totals.percent_statements_covered"]
+
+    calc_stmt_pct = 100.0 * covered_lines / num_statements
+    if abs(reported_stmt_pct - calc_stmt_pct) > COVERAGE_PERCENT_TOLERANCE:
+        return False, {}, [
+            f"Inconsistent percent_statements_covered ({reported_stmt_pct:.4f}%) != "
+            f"calculated ({calc_stmt_pct:.4f}%)."
+        ]
+
+    meta = data.get("meta")
+    has_branch_meta = isinstance(meta, dict) and (meta.get("branch_coverage") is True)
+    has_branch_fields = any(
+        k in totals for k in ("num_branches", "covered_branches", "missing_branches", "percent_branches_covered")
     )
-    branch_pct = float(
-        totals.get(
-            "percent_branches_covered",
-            (covered_branches / num_branches * 100.0) if num_branches else 100.0,
-        )
-    )
-    combined_pct = float(totals["percent_covered"])
 
-    measured_pct = combined_pct if metric == "combined" else stmt_pct
-    if not math.isfinite(measured_pct) or measured_pct < 0.0 or measured_pct > 100.0:
-        return False, {}, [f"Out-of-range coverage percentage measured: {measured_pct}"]
+    if metric == "combined" and not has_branch_meta:
+        return False, {}, [
+            "Missing required branch instrumentation evidence: 'meta.branch_coverage' must be true for combined coverage."
+        ]
+
+    if metric == "combined" or has_branch_fields or has_branch_meta:
+        num_branches, err = _validate_int_field(totals, "num_branches", "totals", minimum=0)
+        if err or num_branches is None:
+            return False, {}, [err or "Invalid totals.num_branches"]
+
+        covered_branches, err = _validate_int_field(totals, "covered_branches", "totals", minimum=0)
+        if err or covered_branches is None:
+            return False, {}, [err or "Invalid totals.covered_branches"]
+        if covered_branches > num_branches:
+            return False, {}, [
+                f"Inconsistent branch counts: covered_branches ({covered_branches}) > num_branches ({num_branches})."
+            ]
+
+        missing_branches, err = _validate_int_field(totals, "missing_branches", "totals", minimum=0)
+        if err or missing_branches is None:
+            return False, {}, [err or "Invalid totals.missing_branches"]
+        if missing_branches != (num_branches - covered_branches):
+            return False, {}, [
+                f"Inconsistent missing_branches ({missing_branches}) != num_branches ({num_branches}) - covered_branches ({covered_branches})."
+            ]
+
+        reported_branch_pct, err = _validate_percent_field(totals, "percent_branches_covered", "totals")
+        if err or reported_branch_pct is None:
+            return False, {}, [err or "Invalid totals.percent_branches_covered"]
+
+        # Branch-free code under branch=true has num_branches == 0, covered == 0, and 100.0% per coverage.py
+        calc_branch_pct = (100.0 * covered_branches / num_branches) if num_branches > 0 else 100.0
+        if abs(reported_branch_pct - calc_branch_pct) > COVERAGE_PERCENT_TOLERANCE:
+            return False, {}, [
+                f"Inconsistent percent_branches_covered ({reported_branch_pct:.4f}%) != "
+                f"calculated ({calc_branch_pct:.4f}%)."
+            ]
+    else:
+        num_branches = 0
+        covered_branches = 0
+        missing_branches = 0
+        calc_branch_pct = 100.0
+
+    reported_combined_pct, err = _validate_percent_field(totals, "percent_covered", "totals")
+    if err or reported_combined_pct is None:
+        return False, {}, [err or "Invalid totals.percent_covered"]
+
+    calc_combined_pct = 100.0 * (covered_lines + covered_branches) / (num_statements + num_branches)
+    if abs(reported_combined_pct - calc_combined_pct) > COVERAGE_PERCENT_TOLERANCE:
+        return False, {}, [
+            f"Inconsistent percent_covered ({reported_combined_pct:.4f}%) != "
+            f"calculated ({calc_combined_pct:.4f}%)."
+        ]
+
+    measured_pct = calc_combined_pct if metric == "combined" else calc_stmt_pct
 
     metrics_summary: Dict[str, Any] = {
         "metric": metric,
         "threshold": min_coverage,
         "measured_percent": round(measured_pct, 2),
-        "statement_percent": round(stmt_pct, 2),
-        "branch_percent": round(branch_pct, 2),
-        "combined_percent": round(combined_pct, 2),
+        "statement_percent": round(calc_stmt_pct, 2),
+        "branch_percent": round(calc_branch_pct, 2),
+        "combined_percent": round(calc_combined_pct, 2),
         "num_statements": num_statements,
         "covered_lines": covered_lines,
-        "missing_lines": int(totals.get("missing_lines", num_statements - covered_lines)),
+        "missing_lines": missing_lines,
         "num_branches": num_branches,
         "covered_branches": covered_branches,
-        "missing_branches": int(totals.get("missing_branches", max(0, num_branches - covered_branches))),
-        "files_measured": len(data.get("files", {})) if isinstance(data.get("files"), dict) else 0,
+        "missing_branches": missing_branches,
+        "files_measured": files_measured,
     }
 
     if min_coverage is not None:
-        if not math.isfinite(min_coverage) or min_coverage < 0.0 or min_coverage > 100.0:
+        if isinstance(min_coverage, bool) or not isinstance(min_coverage, (int, float)) or not math.isfinite(min_coverage) or min_coverage < 0.0 or min_coverage > 100.0:
             errors.append(f"Invalid minimum coverage threshold: {min_coverage}")
         elif measured_pct < min_coverage:
             errors.append(

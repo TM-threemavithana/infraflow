@@ -2,7 +2,7 @@
 
 [![InfraFlow CI](https://github.com/TM-threemavithana/infraflow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TM-threemavithana/infraflow/actions/workflows/ci.yml)
 [![Fleet Observability](https://github.com/TM-threemavithana/infraflow/actions/workflows/fleet-observability.yml/badge.svg?branch=main)](https://github.com/TM-threemavithana/infraflow/actions/workflows/fleet-observability.yml)
-[![Coverage Snapshot](https://img.shields.io/badge/Coverage_(Stmt%2BBranch)-75.97%25_(Gate_%E2%89%A575%25)-brightgreen.svg)](#21-testing-and-verification)
+[![Coverage Snapshot](https://img.shields.io/badge/Coverage_(Stmt%2BBranch)-76.14%25_(Gate_%E2%89%A575%25)-brightgreen.svg)](#21-testing-and-verification)
 [![Python](https://img.shields.io/badge/Python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](pyproject.toml)
 [![Terraform](https://img.shields.io/badge/Terraform-%3E%3D1.6.0-844FBA.svg)](https://www.terraform.io)
 [![Release](https://img.shields.io/badge/Release-v0.8.0-blue.svg)](https://github.com/TM-threemavithana/infraflow/releases)
@@ -508,14 +508,14 @@ InfraFlow maintains an extensive automated test suite covering functional, secur
 
 | Test Harness / Suite | Measured Evidence | Scope & Enforcement | Status |
 |---|---|---|---|
-| **Python Unit & Adversarial Tests** | **860 Tests** | Cryptographic provenance & envelope encryption, secret scanning, semantic destruction, security integration assurance, distributed locking & multiprocessing concurrency, plan lifecycle state correctness, packaging reproducibility, coverage gate negative checks | **PASS (0 skips / 0 errors)** |
-| **Python Coverage Gate (`coverage.py`)** | **75.97% Combined** (`79.46%` Stmts / `67.51%` Branches) | Measures `infraflow/` and `scripts/` across `9,076` statements and `3,746` branches (omitting `tests/*` and `scripts/run_azure_negative_tests.py`); enforced fail-closed at **`>= 75.00%`** combined coverage on Python 3.12 CI | **PASS (Gate `>= 75.00%`)** |
+| **Python Unit & Adversarial Tests** | **862 Tests** | Cryptographic provenance & envelope encryption, secret scanning, semantic destruction, security integration assurance, distributed locking & multiprocessing concurrency, plan lifecycle state correctness, packaging reproducibility, coverage evidence consistency & negative checks | **PASS (0 skips / 0 errors)** |
+| **Python Coverage Gate (`coverage.py`)** | **76.14% Combined** (`79.57%` Stmts / `67.89%` Branches) | Measures `infraflow/` and `scripts/` across `9,156` statements and `3,802` branches (omitting `tests/*` and `scripts/run_azure_negative_tests.py`); enforced fail-closed at **`>= 75.00%`** combined coverage on Python 3.12 CI | **PASS (Gate `>= 75.00%`)** |
 | **OPA / Rego Conftest Suite** | **213 Tests** | Terraform security policies, tag compliance, encryption mandates, network isolation, semantic critical resource destruction & replacement rules | **PASS (213/213)** |
 | **CI Workflow & Supply Chain Audits** | **Clean** (`actionlint`, `zizmor`, `pip-audit`) | Zero workflow lint/security findings, strict commit SHA pinning, hash-verified lockfiles (`--require-hashes`), zero known dependency CVEs | **PASS** |
 | **Secret Scanning (`SecretScanner` & `gitleaks`)** | **0 Leaks** | Mandatory consumer secret scanner & complete repository commit history clean | **PASS** |
 
 > [!NOTE]
-> **Coverage Snapshot & Instrumentation Boundaries**: The coverage badge in the header records the verified snapshot (`75.97%` combined statement + branch coverage) paired with the active CI gate (`>= 75.00%` in [`.github/workflows/ci.yml`](.github/workflows/ci.yml)); live CI pass/fail status is provided by the `InfraFlow CI` and `Fleet Observability` workflow badges. Multi-process and subprocess invocations running `scripts/*.py` within the dev test environment are captured via `COVERAGE_PROCESS_START`, whereas isolated wheel/sdist smoke tests run intentionally against `requirements/runtime.txt` without `coverage` installed (`coverage` is strictly a dev-only dependency in [`requirements/dev.in`](requirements/dev.in)). Local reproduction writes `reports/coverage.json`, `reports/coverage.xml`, and `reports/htmlcov/index.html`.
+> **Coverage Snapshot & Instrumentation Boundaries**: The coverage badge in the header records the verified snapshot (`76.14%` combined statement + branch coverage) paired with the active CI gate (`>= 75.00%` in [`.github/workflows/ci.yml`](.github/workflows/ci.yml)); live CI pass/fail status is provided by the `InfraFlow CI` and `Fleet Observability` workflow badges. Multi-process and subprocess invocations running `scripts/*.py` within the dev test environment are captured via `COVERAGE_PROCESS_START`, whereas isolated wheel/sdist smoke tests run intentionally against `requirements/runtime.txt` without `coverage` installed (`coverage` is strictly a dev-only dependency in [`requirements/dev.in`](requirements/dev.in)). Local reproduction writes `reports/coverage.json`, `reports/coverage.xml`, and `reports/htmlcov/index.html`.
 
 ---
 
@@ -627,7 +627,7 @@ InfraFlow maintains an extensive automated test suite covering functional, secur
 - **Current Release**: [`v0.8.0`](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.8.0) (Previous: [`v0.7.0`](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.7.0))
 - **Active Development Branch**: `main`
 - **Completed Phases**: G01 through G10.5.1 (Foundation through Plan Lifecycle State Correctness)
-- **Quality Gates**: 860 Python unit/adversarial tests (fail-closed zero-skip accounting, `>= 75.00%` combined statement+branch coverage gate at `75.97%` measured), 213 OPA/Rego policy tests, hash-verified supply chain audits, and Terraform safety validation enforced in CI (`InfraFlow Required Quality Gate`).
+- **Quality Gates**: 862 Python unit/adversarial tests (fail-closed zero-skip accounting, `>= 75.00%` combined statement+branch coverage gate at `76.14%` measured), 213 OPA/Rego policy tests, hash-verified supply chain audits, and Terraform safety validation enforced in CI (`InfraFlow Required Quality Gate`).
 
 ---
 
