@@ -16,6 +16,7 @@ import json
 import importlib.util
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -528,6 +529,123 @@ jobs:
             self.assertEqual(c["current_sha"], c["target_sha"])
             self.assertEqual(c["status"], "fleet-verified")
             self.assertIn("historical_baseline_sha", c)
+
+    # 37. Consumer Version Drift Detected via CLI Drift & Upgrade Plan
+    def test_37_consumer_version_drift_detected_by_planner(self):
+        lagging_sha = "be51718f06a2662099500a710e93e6e8201b4f1c"
+        candidate_sha = "77484547406bee062a58ab7a6c18b07d0ed45379"
+        manifest = copy.deepcopy(VALID_BASE_MANIFEST)
+        manifest["platform"]["candidate_sha"] = candidate_sha
+        manifest["platform"]["approved_deployment_target_sha"] = candidate_sha
+        for c in manifest["consumers"]:
+            c["target_sha"] = candidate_sha
+            c["rollback_sha"] = lagging_sha
+        self._write_manifest(manifest)
+
+        self._create_consumer_fixture("infraflow-consumer-networking", config_sha=lagging_sha, workflow_sha=lagging_sha, adapter="aws")
+        self._create_consumer_fixture("infraflow-consumer-application", config_sha=candidate_sha, workflow_sha=candidate_sha, adapter="azure")
+
+        res = subprocess.run(
+            [sys.executable, str(planner_path), "--manifest", str(self.manifest_file), "--fleet-root", str(self.temp_path), "--platform-dir", str(REPO_ROOT), "--check-drift", "--json"],
+            capture_output=True,
+            text=True,
+        )
+        drift_data = json.loads(res.stdout)
+        self.assertIn("consumer-networking", drift_data["drift_categories"]["version_drift"])
+        self.assertNotIn("consumer-application", drift_data["drift_categories"]["version_drift"])
+
+        res_plan = subprocess.run(
+            [sys.executable, str(planner_path), "--manifest", str(self.manifest_file), "--fleet-root", str(self.temp_path), "--platform-dir", str(REPO_ROOT), "--plan", "--json"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res_plan.returncode, 0)
+        plan_data = json.loads(res_plan.stdout)
+        self.assertTrue(plan_data["staged_rollout"]["canary"][0]["upgrade_needed"])
+        self.assertFalse(plan_data["staged_rollout"]["progressive"][0]["upgrade_needed"])
+
+    # 38. Config vs Workflow SHA Mismatch Exits Non-Zero in CLI Drift Audit
+    def test_38_config_workflow_sha_mismatch_exits_nonzero(self):
+        manifest = copy.deepcopy(VALID_BASE_MANIFEST)
+        self._write_manifest(manifest)
+        self._create_consumer_fixture(
+            "infraflow-consumer-networking",
+            config_sha="77484547406bee062a58ab7a6c18b07d0ed45379",
+            workflow_sha="be51718f06a2662099500a710e93e6e8201b4f1c",
+            adapter="aws",
+        )
+        self._create_consumer_fixture("infraflow-consumer-application", adapter="azure")
+
+        res = subprocess.run(
+            [sys.executable, str(planner_path), "--manifest", str(self.manifest_file), "--fleet-root", str(self.temp_path), "--platform-dir", str(REPO_ROOT), "--check-drift", "--json"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 1)
+        data = json.loads(res.stdout)
+        self.assertTrue(data["drift_detected"])
+        self.assertIn("consumer-networking", data["drift_categories"]["configuration_drift"])
+
+    # 39. Invalid and Mutable Rollback References Rejected
+    def test_39_invalid_and_mutable_rollback_references_rejected(self):
+        repo_dir = self._create_consumer_fixture("infraflow-consumer-networking")
+        orig_cfg = (repo_dir / "infraflow.config.yaml").read_text(encoding="utf-8")
+        for bad_ref in ("main", "v0.8.0", "be51718f", ""):
+            with self.subTest(bad_ref=bad_ref):
+                bad_platform = copy.deepcopy(VALID_BASE_MANIFEST)
+                bad_platform["platform"]["known_good_rollback_sha"] = bad_ref
+                self._write_manifest(bad_platform)
+                with self.assertRaises(planner.ManifestValidationError):
+                    planner.load_manifest(self.manifest_file)
+
+                bad_consumer = copy.deepcopy(VALID_BASE_MANIFEST)
+                bad_consumer["consumers"][0]["rollback_sha"] = bad_ref
+                self._write_manifest(bad_consumer)
+                with self.assertRaises(planner.ManifestValidationError):
+                    planner.load_manifest(self.manifest_file)
+
+                ok, logs = planner.apply_consumer_upgrade(repo_dir, bad_ref, is_rollback=True)
+                self.assertFalse(ok)
+                self.assertTrue(any("Invalid target SHA" in m for m in logs))
+                self.assertEqual((repo_dir / "infraflow.config.yaml").read_text(encoding="utf-8"), orig_cfg)
+
+    # 40. Mutable Platform References Detected
+    def test_40_mutable_platform_references_detected(self):
+        for bad_ref in ("main", "v0.8.0"):
+            with self.subTest(bad_ref=bad_ref):
+                repo_dir = self._create_consumer_fixture(
+                    "infraflow-consumer-networking",
+                    config_sha=bad_ref,
+                    workflow_sha=bad_ref,
+                )
+                report = planner.inspect_consumer_repo(repo_dir, VALID_BASE_MANIFEST["consumers"][0])
+                self.assertTrue(report["drift_detected"])
+                self.assertTrue(any("mutable/invalid ref" in d for d in report["drift_details"]))
+
+    # 41. Reconciled Manifest Release, Candidate, and Rollback Invariants
+    def test_41_reconciled_manifest_metadata_invariants(self):
+        real_manifest_path = REPO_ROOT / "config" / "fleet-manifest.yaml"
+        manifest = planner.load_manifest(real_manifest_path)
+        plat = manifest["platform"]
+
+        self.assertEqual(plat["current_release_tag"], "v0.8.0")
+        self.assertEqual(plat["current_release_sha"], "16ed6f6b0880333190c1e861452060b7414a240d")
+        self.assertEqual(plat["candidate_sha"], plat["approved_deployment_target_sha"])
+        self.assertNotEqual(plat["candidate_sha"], plat["known_good_rollback_sha"])
+        self.assertEqual(plat["historical_baseline_sha"], "f1ad39fb0f0bdce7c475ed36e717e859b2e9b106")
+
+        for c in manifest["consumers"]:
+            self.assertEqual(c["current_sha"], plat["candidate_sha"])
+            self.assertEqual(c["target_sha"], plat["approved_deployment_target_sha"])
+            self.assertEqual(c["rollback_sha"], plat["known_good_rollback_sha"])
+            self.assertEqual(c["historical_baseline_sha"], plat["historical_baseline_sha"])
+            self.assertEqual(c["status"], "fleet-verified")
+
+        bad_release = copy.deepcopy(manifest)
+        bad_release["platform"]["current_release_sha"] = "v0.8.0"
+        self._write_manifest(bad_release)
+        with self.assertRaises(planner.ManifestValidationError):
+            planner.load_manifest(self.manifest_file)
 
 
 if __name__ == "__main__":
