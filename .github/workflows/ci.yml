@@ -53,7 +53,7 @@ jobs:
           ZIZMOR_VER="1.32.0"
           ZIZMOR_SHA="bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b"
 
-          curl -sSfL --retry 3 --retry-delay 2 -o zizmor.tar.gz "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VER}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          curl -sSfL --retry 6 --retry-delay 3 --retry-all-errors -o zizmor.tar.gz "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VER}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
           echo "${ZIZMOR_SHA}  zizmor.tar.gz" | sha256sum -c -
 
           tar -xzf zizmor.tar.gz zizmor
@@ -123,7 +123,7 @@ jobs:
               data = json.load(f)
           assert data.get('bomFormat') == 'CycloneDX', 'Invalid bomFormat'
           components = {c['name'] for c in data.get('components', [])}
-          assert {'PyYAML', 'cryptography', 'cffi', 'pycparser'}.issubset(components), f'Missing components: {components}'
+          assert {'PyYAML', 'cryptography', 'cffi', 'pycparser', 'typing_extensions'}.issubset(components), f'Missing components: {components}'
           data.setdefault('metadata', {})['component'] = {
               'type': 'application',
               'name': 'infraflow-runtime-dependencies',
@@ -143,7 +143,7 @@ jobs:
           # InfraFlow Runtime Dependency SBOM Scope Notice
 
           This artifact contains the **InfraFlow runtime dependency SBOM** (`infraflow-runtime-dependencies.cdx.json`),
-          generated strictly from `requirements/runtime.txt` (`PyYAML`, `cryptography`, `cffi`, `pycparser`).
+          generated strictly from `requirements/runtime.txt` (`PyYAML`, `cryptography`, `cffi`, `pycparser`, `typing-extensions`).
 
           ## Explicit Exclusions & Scope Boundaries
           - Does **not** inventory Python development/test/audit tools (`requirements/dev.txt`).
@@ -283,7 +283,7 @@ jobs:
           echo "::group::Downloading and verifying Zizmor v1.32.0"
           ZIZMOR_VER="1.32.0"
           ZIZMOR_SHA="bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b"
-          curl -sSfL --retry 3 --retry-delay 2 -o /tmp/zizmor.tar.gz "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VER}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          curl -sSfL --retry 6 --retry-delay 3 --retry-all-errors -o /tmp/zizmor.tar.gz "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VER}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
           echo "${ZIZMOR_SHA}  /tmp/zizmor.tar.gz" | sha256sum -c -
           mkdir -p "${RUNNER_TEMP}/bin"
           tar -xzf /tmp/zizmor.tar.gz -C "${RUNNER_TEMP}/bin" zizmor

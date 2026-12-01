@@ -131,9 +131,10 @@ class TestDependencyReproducibility(unittest.TestCase):
         # Both direct dependencies must be present
         self.assertIn("pyyaml==", runtime_content)
         self.assertIn("cryptography==", runtime_content)
-        # Transitive dependencies of cryptography must also be present
+        # Transitive dependencies of cryptography (including typing-extensions for Python <3.11) must also be present
         self.assertIn("cffi==", runtime_content)
         self.assertIn("pycparser==", runtime_content)
+        self.assertIn("typing-extensions==", runtime_content)
 
     def test_06_python_version_markers_and_compatibility(self):
         """6. Verify requires-python declaration and Python 3.10-3.12 compatibility markers."""
@@ -326,7 +327,7 @@ class TestDependencyReproducibility(unittest.TestCase):
 
             self.assertEqual(sbom_data.get("bomFormat"), "CycloneDX")
             components = {c["name"] for c in sbom_data.get("components", [])}
-            self.assertEqual(components, {"PyYAML", "cryptography", "cffi", "pycparser"})
+            self.assertEqual(components, {"PyYAML", "cryptography", "cffi", "pycparser", "typing_extensions"})
 
             # Verify CI documents narrow runtime-only SBOM scope
             ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
