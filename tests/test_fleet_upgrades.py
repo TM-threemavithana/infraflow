@@ -628,9 +628,11 @@ jobs:
         manifest = planner.load_manifest(real_manifest_path)
         plat = manifest["platform"]
 
-        self.assertEqual(plat["current_release_tag"], "v0.8.0")
-        self.assertEqual(plat["current_release_sha"], "16ed6f6b0880333190c1e861452060b7414a240d")
+        self.assertEqual(plat["current_release_tag"], "v0.9.0")
+        self.assertEqual(plat["current_release_sha"], "98ba3a430ee1d198ccf5c59872e82afe533fa0cf")
+        self.assertEqual(plat["candidate_sha"], "77484547406bee062a58ab7a6c18b07d0ed45379")
         self.assertEqual(plat["candidate_sha"], plat["approved_deployment_target_sha"])
+        self.assertEqual(plat["known_good_rollback_sha"], "be51718f06a2662099500a710e93e6e8201b4f1c")
         self.assertNotEqual(plat["candidate_sha"], plat["known_good_rollback_sha"])
         self.assertEqual(plat["historical_baseline_sha"], "f1ad39fb0f0bdce7c475ed36e717e859b2e9b106")
 

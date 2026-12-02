@@ -1,7 +1,8 @@
 # InfraFlow v0.9.0 — Quality Gates, Supply Chain Hardening & Modular Architecture (Cloud-Free)
 
-- **Status:** Release Preparation (`0.9.0` package & documentation prepared on branch `release/v0.9.0`; Git tag `v0.9.0` and GitHub Release publication occur only after PR approval, merge to `main`, `main`-branch CI verification, and explicit publication authorization).
-- **Latest Published Fleet Release & Approved Consumer Target:** `v0.8.0` (`config/fleet-manifest.yaml` retains `current_release_tag: "v0.8.0"`, `candidate_sha` / `approved_deployment_target_sha: "77484547406bee062a58ab7a6c18b07d0ed45379"`, rollback `"be51718f06a2662099500a710e93e6e8201b4f1c"`, and existing consumer commits during Phase 9A; consumer upgrades to `v0.9.0` require separate staged rollout authorization).
+- **Status:** **Published** — [GitHub Release `v0.9.0`](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.9.0) (`2026-12-02T06:46:53Z`) on released `main` commit `98ba3a430ee1d198ccf5c59872e82afe533fa0cf`.
+- **Main CI & Fleet Evidence:** [`InfraFlow CI #46825457314`](https://github.com/TM-threemavithana/infraflow/actions/runs/46825457314) (`18 / 18` jobs passed; `887` Python tests, `76.60%` combined coverage) · [`Fleet Observability #46825481668`](https://github.com/TM-threemavithana/infraflow/actions/runs/46825481668) (`100.0%` compliance against `95.0%` gate, zero drift).
+- **Approved Consumer Deployment Target:** `77484547406bee062a58ab7a6c18b07d0ed45379` (known-good rollback `be51718f06a2662099500a710e93e6e8201b4f1c`, `fleet-verified` across all 3 consumer repositories; unchanged by platform release publication).
 - **Previous Release:** [`v0.8.0`](release-notes-v0.8.0.md) (`16ed6f6b0880333190c1e861452060b7414a240d`)
 
 > [!CAUTION]
@@ -13,7 +14,7 @@
 
 ## What Changed Since v0.8.0
 
-InfraFlow **v0.9.0** consolidates seven progressive engineering phases (`165e03fd` through `release/v0.9.0`) spanning CI fail-closed enforcement, standalone packaging, reproducible supply-chain security, consumer fleet upgrades, coverage instrumentation, architectural modularization, portfolio documentation, and release distribution verification.
+InfraFlow **v0.9.0** consolidates seven progressive engineering phases (`165e03fd` through `98ba3a430ee1d198ccf5c59872e82afe533fa0cf`) spanning CI fail-closed enforcement, standalone packaging, reproducible supply-chain security, consumer fleet upgrades, coverage instrumentation, architectural modularization, portfolio documentation, and verified distribution publication.
 
 ### 1. Comprehensive Automated Quality & Security Gates (`#9`, `165e03fd`)
 - Replaced legacy grep/regex Terraform safety checks with an AST/tokenizing validator (`scripts/validate-terraform-safety.py`) that closes comment, heredoc, provider alias, `data "external"`, provisioner, and arbitrary external-directory classification bypasses.
@@ -41,9 +42,9 @@ InfraFlow **v0.9.0** consolidates seven progressive engineering phases (`165e03f
 - Removed privileged CI `sudo` fixture setups and hardcoded machine/binary paths in favor of portable discovery (`INFRAFLOW_PLATFORM_DIR`, `INFRAFLOW_FLEET_ROOT`, `INFRAFLOW_CONFTEST_BIN`, `shutil.which`).
 - Hardened uniform fleet layout discovery (`_select_uniform_layout`, preventing silent mixing of real checkouts with bundled test fixtures) and blocked `enforce_threshold=0.0` bypasses in `scripts/generate-compliance-dashboard.py` and `scripts/verify-operational-maturity.py` whenever a fleet is incomplete.
 
-### 7. Professional Documentation & Release Readiness (`05a64b11` + `release/v0.9.0`)
+### 7. Professional Documentation & Governed Release Publication (`05a64b11` -> `98ba3a43`)
 - Authored architecture diagrams (`docs/architecture/DIAGRAMS.md`), portfolio case study (`docs/portfolio/PROJECT-CASE-STUDY.md`), interactive 5–7 minute walkthrough (`docs/portfolio/DEMO-WALKTHROUGH.md`), interview Q&A, and reproducible setup guides (`README.md`, `CONTRIBUTING.md`, `docs/usage/CLI-GUIDE.md`, `docs/usage/CONSUMER-ONBOARDING.md`).
-- Added `CHANGELOG.md` and synchronized all active CLI/package version references to `0.9.0`.
+- Added `CHANGELOG.md`, synchronized all active CLI/package version references to `0.9.0`, and published [GitHub Release `v0.9.0`](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.9.0) from verified `main` CI run `46825457314`.
 
 ---
 
@@ -52,46 +53,56 @@ InfraFlow **v0.9.0** consolidates seven progressive engineering phases (`165e03f
 - **Single-Host State Locking**: `LocalFSDriver` (`fcntl.flock` + durable HWM fencing counter) coordinates concurrency strictly on a single POSIX host; cross-runner locking requires cloud backends (`DynamoDB`, `Azure Blob Lease`, `GCS Preconditions`) planned post-`v0.9.0`.
 - **Ephemeral SQLite Replay Ledger**: `.infraflow/plan_replay_ledger.db` is local SQLite storage and does not persist across disposable GitHub-hosted runner VMs without external persistence.
 - **SBOM Scope**: `infraflow-runtime-dependencies.cdx.json` inventories Python runtime packages (`requirements/runtime.txt`) only; dev/build/lock Python packages, external CLI binaries, and Terraform providers are excluded and tracked separately via lockfiles and `.terraform.lock.hcl`.
-- **Distribution Provenance Boundary**: Any wheel, sdist, or SBOM built locally during release preparation or by pull-request CI against temporary GitHub PR merge commits (such as PR #22 temporary merge commit `820f2be43c16480ce2be52e2c798540d847d4297`) is **pre-release verification evidence only** and is **not authorized for release publication**. Final `v0.9.0` GitHub Release assets must come strictly from the successful `main`-branch CI run against the exact tagged `main` commit.
+- **Distribution Provenance & Build Determinism**: All published `v0.9.0` assets (`infraflow-0.9.0-py3-none-any.whl`, `infraflow-0.9.0.tar.gz`, `infraflow-runtime-dependencies.cdx.json`, `SBOM-SCOPE.md`, `SHA256SUMS.txt`) originate strictly from verified `main`-branch CI run `46825457314` against tagged commit `98ba3a430ee1d198ccf5c59872e82afe533fa0cf` (not PR temporary merge commits or local dev caches). Bit-for-bit deterministic rebuild equivalence across independent environments is not claimed.
+- **Vulnerability Audit Framing**: Dependency audits via `pip-audit --strict` across all four lockfiles reported **no known vulnerabilities reported by the release-time audits**; this reflects point-in-time advisory database checks rather than claiming vulnerability-free software.
 - **Offline Cloud & PR Simulation**: Cloud adapters, drift diffs (`scripts/simulate-drift.py`), and upgrade campaign orchestration (`scripts/orchestrate-campaign.py`) operate offline without calling live cloud provider APIs.
 
 ---
 
-## Phase 9B — Approved Post-Merge Publication & Metadata Reconciliation Sequence
+## Published Release Assets, Verification & Installation (`v0.9.0`)
 
-Publication of platform release `v0.9.0` is strictly separated from consumer deployment target promotion:
+Published assets attached to [GitHub Release `v0.9.0`](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.9.0) (`tag` object `9c1f713f159bf49268b2df2b50c7a54ae4ea3caf` -> commit `98ba3a430ee1d198ccf5c59872e82afe533fa0cf`):
 
-1. Merge the independently approved release preparation PR (`#22`) into `main`.
-2. Verify successful `main`-branch CI (`InfraFlow Required Quality Gate`) and fleet compliance (`Fleet Observability & Compliance Gate`) against the exact merged `main` commit.
-3. Inspect clean wheel (`infraflow-0.9.0-py3-none-any.whl`), sdist (`infraflow-0.9.0.tar.gz`), and CycloneDX runtime SBOM (`infraflow-runtime-dependencies.cdx.json`) artifacts generated by that successful `main`-branch CI run on that exact commit.
-4. Obtain explicit release publication authorization.
-5. Create annotated Git tag `v0.9.0` pointing to the verified `main` commit (`<MAIN_RELEASE_SHA>`).
-6. Publish GitHub Release `v0.9.0` with the verified `main`-branch distribution artifacts, SHA-256 checksums, and runtime SBOM.
-7. Create a separate governed metadata reconciliation PR against `main`.
-8. Update **only** `current_release_tag` (`"v0.9.0"`) and `current_release_sha` (`<MAIN_RELEASE_SHA>`) in `config/fleet-manifest.yaml`, together with necessary tests and published-release documentation.
-9. Preserve all existing consumer deployment and rollback references:
-   - `candidate_sha`: `77484547406bee062a58ab7a6c18b07d0ed45379`
-   - `approved_deployment_target_sha`: `77484547406bee062a58ab7a6c18b07d0ed45379`
-   - Existing consumer `current_sha` and `target_sha` values (`infraflow-consumer-networking`, `infraflow-consumer-application`, `infraflow-consumer-data-platform`)
-   - Known-good rollback SHA: `be51718f06a2662099500a710e93e6e8201b4f1c`
-   - Existing consumer repository commits and `upgrade_stage: "fleet-verified"` status
+| Public Asset Filename | Size (Bytes) | SHA-256 Digest |
+|---|---:|---|
+| `infraflow-0.9.0-py3-none-any.whl` | `334959` | `29ecf86dde4e5f61f54a5851f9723dbf7d85f75786f8ec2824295576be72a928` |
+| `infraflow-0.9.0.tar.gz` | `496391` | `d5f444b4f096dbe3c03f117e66de42f4c3486202ed4a57d4cdf2e6cdc38d34a1` |
+| `infraflow-runtime-dependencies.cdx.json` | `1816` | `f0f638f27c3f271d5b1a99a10e4a136eda6fe733becec730ef75a5a2b5cdb5fe` |
+| `SBOM-SCOPE.md` | `846` | `44c71e97d6132b8de5b32dbcd7ac43d4b6115cda67a3696636d5feb571c1d893` |
+| `SHA256SUMS.txt` | `374` | `70782daa463c6dc2b4b94f21d9dc9b968b7308a13d49a62b6ecb3d65cab217bd` |
 
-> [!IMPORTANT]
-> **Future Consumer Upgrade Policy**: Publishing `v0.9.0` does **not** promote consumer deployment targets. Any future consumer fleet upgrade from `77484547406bee062a58ab7a6c18b07d0ed45379` to `v0.9.0` requires separate staged rollout authorization (Canary followed by Progressive verification).
+### Verifying & Installing from GitHub Release Assets (`Python 3.10`–`3.12`)
+```bash
+# 1. Verify all four payload assets in the download directory
+sha256sum -c SHA256SUMS.txt
+
+# 2. Fetch hash-locked build and runtime requirements from tagged source v0.9.0
+git clone --branch v0.9.0 --depth 1 https://github.com/TM-threemavithana/infraflow.git infraflow-v0.9.0-src
+
+# 3. Create isolated venv and install hash-verified dependencies (PyPI downloads require internet unless cached)
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install --require-hashes \
+  -r infraflow-v0.9.0-src/requirements/build.txt \
+  -r infraflow-v0.9.0-src/requirements/runtime.txt
+
+# 4. Install verified wheel (or use --no-build-isolation --no-index on infraflow-0.9.0.tar.gz)
+python3 -m pip install --no-deps --no-index infraflow-0.9.0-py3-none-any.whl
+infraflow --version
+```
 
 ---
 
-## GitHub Release Summary Draft (Ready for Phase 9B Tag `v0.9.0`)
+## Post-Publication Metadata Reconciliation Boundary
 
-```markdown
-## InfraFlow v0.9.0 — Quality Gates, Supply Chain Hardening & Modular Architecture
+Following publication of `v0.9.0`:
+- A separate reconciliation commit updates **only** `current_release_tag` (`"v0.9.0"`) and `current_release_sha` (`"98ba3a430ee1d198ccf5c59872e82afe533fa0cf"`) in [`config/fleet-manifest.yaml`](../config/fleet-manifest.yaml), alongside `tests/test_fleet_upgrades.py` and active documentation.
+- **That reconciliation commit is not the `v0.9.0` release commit**: the `v0.9.0` Git tag remains pinned to `98ba3a430ee1d198ccf5c59872e82afe533fa0cf`, and the published wheel and source distribution retain the `config/fleet-manifest.yaml` snapshot bundled at build time (`98ba3a43...`) while `main` records the post-publication metadata update.
+- **Consumer Deployment & Rollback References Preserved**:
+  - `candidate_sha` / `approved_deployment_target_sha`: `77484547406bee062a58ab7a6c18b07d0ed45379`
+  - Existing consumer `current_sha` and `target_sha` values across `infraflow-consumer-networking`, `infraflow-consumer-application`, and `infraflow-consumer-data-platform`
+  - Known-good rollback SHA: `be51718f06a2662099500a710e93e6e8201b4f1c`
+  - Rollout stage: `fleet-verified`
 
-InfraFlow v0.9.0 hardens CI supply-chain reproducibility, introduces fail-closed statement+branch Python coverage enforcement (`>= 75%`), modularizes the `infraflow` CLI into an acyclic 7-module PEP 517 package, eliminates hardcoded fixture coupling with uniform fail-closed fleet governance, and refreshes all platform documentation and onboarding guides — verified 100% locally and in CI with zero live cloud credentials and $0.00 cloud spend.
-
-### Key Highlights
-- Modular `infraflow` PEP 517 CLI package (`0.9.0`) verified outside-repo across wheel & sdist installations
-- Hash-pinned Python lockfiles (`--require-hashes`), `pip-audit --strict` (0 known CVEs), and CycloneDX runtime SBOM
-- Fail-closed AST Terraform safety validator, zero-skip coverage gate (`>= 75%`), and 213 OPA/Conftest policy tests
-- Progressive multi-repo consumer fleet reconciliation (`77484547...`) and fail-closed incomplete-fleet governance checks
-- Full release details: `docs/release-notes-v0.9.0.md` and `CHANGELOG.md`
-```
+> [!IMPORTANT]
+> **Future Consumer Upgrade Policy**: Any future consumer fleet upgrade from `77484547406bee062a58ab7a6c18b07d0ed45379` to `v0.9.0` is separate from release publication and requires dedicated staged rollout authorization (Canary followed by Progressive verification).

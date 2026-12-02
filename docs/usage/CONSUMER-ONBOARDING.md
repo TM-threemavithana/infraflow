@@ -1,7 +1,7 @@
 # InfraFlow Self-Service Consumer Onboarding Tutorial & Guide
 
-**Tooling:** `infraflow` CLI (`0.9.0` release-candidate package; `doctor`, `init`, `validate`, `register`, `drift`, `upgrade`, `lock`)
-**Approved Published Consumer Target:** `v0.8.0` / `77484547406bee062a58ab7a6c18b07d0ed45379` (any future consumer upgrade to `v0.9.0` requires separate staged rollout authorization)
+**Tooling:** `infraflow` CLI (`0.9.0` published release package; `doctor`, `init`, `validate`, `register`, `drift`, `upgrade`, `lock`)
+**Latest Published Platform Release:** [`v0.9.0`](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.9.0) (`98ba3a430ee1d198ccf5c59872e82afe533fa0cf`) | **Approved Consumer Deployment Target:** `77484547406bee062a58ab7a6c18b07d0ed45379` (any future consumer upgrade to `v0.9.0` requires separate staged rollout authorization)
 
 Welcome to the **InfraFlow Developer Quick Start & Consumer Onboarding Guide**. Follow these steps to install InfraFlow in an isolated Python environment, verify your workstation, scaffold and test AWS/Azure/GCP consumer modules offline (\$0.00 spend), connect caller workflows to reusable workflows, and run the local quality suite. For low-level manual workflow contracts across existing repositories, see [`../adoption/CONSUMER-ONBOARDING-GUIDE.md`](../adoption/CONSUMER-ONBOARDING-GUIDE.md).
 

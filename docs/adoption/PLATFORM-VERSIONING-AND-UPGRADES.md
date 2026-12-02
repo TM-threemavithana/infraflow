@@ -1,8 +1,8 @@
 # InfraFlow — Platform Versioning, Pinning & Upgrade Policy
 
 > **Audience:** Platform Engineers, Repository Maintainers, and Security Auditors
-> **Current Published Fleet Release:** `v0.8.0` (Approved Fleet Target SHA: `77484547406bee062a58ab7a6c18b07d0ed45379`; Known-Good Rollback SHA: `be51718f06a2662099500a710e93e6e8201b4f1c`)
-> **Prepared Release Candidate:** `0.9.0` (see [`docs/release-notes-v0.9.0.md`](../release-notes-v0.9.0.md); post-publication metadata reconciliation updates only `current_release_tag` and `current_release_sha`, while consumer upgrades to `v0.9.0` require separate staged rollout authorization)
+> **Latest Published Platform Release:** [`v0.9.0`](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.9.0) (Release Commit: `98ba3a430ee1d198ccf5c59872e82afe533fa0cf`)
+> **Approved Consumer Deployment Target:** `77484547406bee062a58ab7a6c18b07d0ed45379` (Known-Good Rollback SHA: `be51718f06a2662099500a710e93e6e8201b4f1c`; any future consumer upgrade to `v0.9.0` requires separate staged rollout authorization)
 > **Standard:** Semantic Versioning 2.0.0, Immutable 40-Character SHA Pinning
 
 ---
