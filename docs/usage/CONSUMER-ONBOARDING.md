@@ -10,18 +10,28 @@ Welcome to the **InfraFlow Developer Quick Start & Consumer Onboarding Guide**. 
 ## 1. Prerequisites, Installation & Core Tenets
 
 ### Required vs. Optional Tooling
-- **Required for CLI & Python Tests**: Python `3.10+` (`3.12` recommended) and hash-verified Python packages in [`../../requirements/runtime.txt`](../../requirements/runtime.txt) (`pyyaml`, `cryptography`, `pycparser`, `typing-extensions`). Dev/test packages live in [`../../requirements/dev.txt`](../../requirements/dev.txt).
+- **Required for CLI & Python Tests**: Python `3.10+` (`3.12` recommended), PEP 517 build tooling in [`../../requirements/build.txt`](../../requirements/build.txt) (`setuptools`, `wheel`), and [`../../requirements/runtime.txt`](../../requirements/runtime.txt) (**5 total hash-locked packages**: 4 direct dependencies declared in [`../../pyproject.toml`](../../pyproject.toml)—`PyYAML`, `cryptography`, `pycparser`, `typing-extensions`—plus transitive `cffi`). Dev/test packages live in [`../../requirements/dev.txt`](../../requirements/dev.txt).
 - **Optional External Binaries** (required for local Terraform/OPA/CI security verification): `terraform >= 1.6.0`, `git >= 2.0`, `conftest`, `opa`, `tflint`, `trivy`, `actionlint`, `zizmor`, `gitleaks`. Live cloud credentials (`AWS_*`, `AZURE_*`, `GCP_*`) are **never required**.
 
 ```bash
+# Linux / macOS / WSL2 (Bash) — works across Python 3.10, 3.11, and 3.12
 git clone https://github.com/TM-threemavithana/infraflow.git
 cd infraflow
 
 python3 -m venv .venv
 source .venv/bin/activate
-python3 -m pip install --require-hashes -r requirements/runtime.txt
+python3 -m pip install --require-hashes -r requirements/build.txt -r requirements/runtime.txt
 python3 -m pip install --no-deps --no-build-isolation -e .
 ```
+
+```powershell
+# Windows PowerShell equivalent
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --require-hashes -r requirements/build.txt -r requirements/runtime.txt
+python -m pip install --no-deps --no-build-isolation -e .
+```
+Standard unpinned alternative inside an active virtualenv: `python3 -m pip install -e .` (`python -m pip install -e .` on Windows).
 
 ### Core Onboarding Tenets
 1. **\$0.00 Cloud Spending Guarantee:** Everything initializes, validates, and tests locally and offline with zero billable cloud API calls.
@@ -122,11 +132,13 @@ billing-platform/
 
 ### Step 4: Run Offline Unit Tests
 
-Navigate into the Terraform directory and run native Terraform unit tests without cloud credentials:
+Save the InfraFlow repository root path, navigate into `billing-platform/terraform`, run native Terraform unit tests without cloud credentials, and return to the InfraFlow repository root:
 ```bash
-cd billing-platform/terraform
+INFRAFLOW_REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+cd "${INFRAFLOW_REPO_ROOT}/billing-platform/terraform"
 terraform init -backend=false
 terraform test
+cd "${INFRAFLOW_REPO_ROOT}"
 ```
 **Expected Output:**
 ```
@@ -142,9 +154,12 @@ Success! 1 passed, 0 failed.
 
 ### Step 4.5: Explore Reference Cloud-Free Modules (AWS, Azure, GCP)
 
-Before connecting production modules, inspect and run the bundled cloud-free reference modules under [`../../examples/`](../../examples/) (`aws-reference-module`, `azure-reference-module`, `gcp-reference-module`, `cloud-free-module`, `consumer-workflow`):
+From the InfraFlow repository root (`${INFRAFLOW_REPO_ROOT}`), inspect and run the bundled cloud-free reference modules under [`../../examples/`](../../examples/) (`aws-reference-module`, `azure-reference-module`, `gcp-reference-module`, `cloud-free-module`, `consumer-workflow`):
 
 ```bash
+# Ensure working directory is the InfraFlow repository root
+cd "${INFRAFLOW_REPO_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+
 # Validate and test AWS, Azure, and GCP reference modules offline ($0.00 spend)
 for mod in aws-reference-module azure-reference-module gcp-reference-module cloud-free-module; do
   (cd "examples/${mod}" && terraform init -backend=false && terraform validate && terraform test)
@@ -154,6 +169,7 @@ done
 ### Step 4.6: Run Local Quality Verification Suite
 
 ```bash
+# Still at InfraFlow repository root:
 # 1. Full Python regression suite with coverage gate (>= 75%) [requires requirements/dev.txt]
 python3 scripts/run-python-tests.py --tests-dir tests --reports-dir reports --coverage --min-coverage 75.0
 

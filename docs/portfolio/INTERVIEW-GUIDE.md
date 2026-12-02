@@ -37,7 +37,7 @@ This guide provides **18 realistic technical interview questions** designed to t
 ### Q7. How do you guarantee reproducible Python dependencies across developer laptops and CI runners?
 **Answer Outline**:
 - `requirements/*.in` and `pyproject.toml` compile via `pip-compile --generate-hashes` into four separate lockfiles (`runtime.txt`, `dev.txt`, `build.txt`, `lock.txt`).
-- All installs use `--require-hashes`; CI enforces `./scripts/lock-dependencies.sh --check` (preventing un-synced `.in`/`.txt` edits), runs `pip-audit --strict` across all four lockfiles, and publishes a CycloneDX SBOM artifact. Separating `runtime.txt` (4 runtime deps) from `dev.txt` keeps the distributed wheel lightweight.
+- All installs use `--require-hashes` (supplying PEP 517 tooling via `requirements/build.txt` alongside `requirements/runtime.txt`); CI enforces `./scripts/lock-dependencies.sh --check` (preventing un-synced `.in`/`.txt` edits), runs `pip-audit --strict` across all four lockfiles, and publishes a CycloneDX SBOM artifact. Separating `runtime.txt` (5 total locked runtime packages: 4 direct dependencies plus transitive `cffi`) from `dev.txt` keeps the distributed wheel lightweight.
 
 ### Q8. How does InfraFlow detect tampered or replayed Terraform plans between `plan` and `apply`?
 **Answer Outline**:

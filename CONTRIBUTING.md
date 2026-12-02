@@ -18,15 +18,21 @@ Thank you for contributing to **InfraFlow**! Every contribution—code, policy r
 
 ### Required Python Environment
 - **Python**: `3.10`, `3.11`, or `3.12`
-- **Core Runtime Dependencies** (declared in [`pyproject.toml`](pyproject.toml), locked in [`requirements/runtime.txt`](requirements/runtime.txt)): `pyyaml`, `cryptography`, `pycparser`, `typing-extensions`
+- **Core Runtime Dependencies**: 4 direct dependencies declared in [`pyproject.toml`](pyproject.toml) (`PyYAML`, `cryptography`, `pycparser`, `typing-extensions`), resolved with transitive `cffi` into **5 total hash-locked packages** in [`requirements/runtime.txt`](requirements/runtime.txt)
 - **Dev/Build/Audit Tooling**: Locked in [`requirements/dev.txt`](requirements/dev.txt), [`requirements/build.txt`](requirements/build.txt), and [`requirements/lock.txt`](requirements/lock.txt)
 
 ```bash
+# Linux / macOS / WSL2
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install --require-hashes -r requirements/dev.txt -r requirements/build.txt -r requirements/lock.txt
 python3 -m pip install --no-deps --no-build-isolation -e .
+
+# Minimal runtime-only editable install:
+# python3 -m pip install --require-hashes -r requirements/build.txt -r requirements/runtime.txt
+# python3 -m pip install --no-deps --no-build-isolation -e .
 ```
+On Windows PowerShell, activate via `.\.venv\Scripts\Activate.ps1` and run the same `python -m pip install ...` commands (or `python -m pip install -e .` as an unpinned alternative).
 
 ### Required / Recommended External Binaries
 Check availability cleanly with `infraflow doctor`:

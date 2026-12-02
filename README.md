@@ -124,25 +124,48 @@ See [`docs/adoption/FLEET-UPGRADE-RUNBOOK.md`](docs/adoption/FLEET-UPGRADE-RUNBO
 ## Quick Start and Local Demonstration
 
 ### Prerequisites
-- **Required for Python CLI & unit tests**: Python `3.10+` (`3.12` recommended), `pip` / `venv`, and hash-pinned runtime packages (`pyyaml`, `cryptography`, `pycparser`, `typing-extensions` from [`requirements/runtime.txt`](requirements/runtime.txt)).
+- **Required for Python CLI & unit tests**: Python `3.10+` (`3.12` recommended), `pip` / `venv`, PEP 517 build tooling from [`requirements/build.txt`](requirements/build.txt) (`setuptools`, `wheel`), and [`requirements/runtime.txt`](requirements/runtime.txt) (**5 total hash-locked packages**: 4 direct dependencies declared in [`pyproject.toml`](pyproject.toml)—`PyYAML`, `cryptography`, `pycparser`, `typing-extensions`—plus transitive `cffi`).
 - **Optional binaries for full local IaC / CI security gates** (checked by `infraflow doctor`): `terraform` (`>= 1.6.0`), `conftest` / `opa`, `tflint`, `trivy`, `actionlint`, `zizmor`, and `gitleaks`. Missing optional binaries produce clear `WARN`/`FAIL` diagnostics without crashing CLI help or config commands.
 
 ### 1. Clone and Install in an Isolated Virtual Environment
 
 ```bash
+# Linux / macOS / WSL2 (Bash)
 git clone https://github.com/TM-threemavithana/infraflow.git
 cd infraflow
 
 python3 -m venv .venv
 source .venv/bin/activate
 
-# Reproducible runtime install using hash-verified lockfile, then editable CLI
-python3 -m pip install --require-hashes -r requirements/runtime.txt
+# Reproducible hash-verified build + runtime install, then editable CLI (works on Python 3.10–3.12)
+python3 -m pip install --require-hashes -r requirements/build.txt -r requirements/runtime.txt
 python3 -m pip install --no-deps --no-build-isolation -e .
 
 infraflow --version
 infraflow doctor
 ```
+
+<details>
+<summary>Windows PowerShell equivalent &amp; standard pip alternative</summary>
+
+```powershell
+# Windows PowerShell (Python 3.10–3.12)
+git clone https://github.com/TM-threemavithana/infraflow.git
+cd infraflow
+
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+python -m pip install --require-hashes -r requirements/build.txt -r requirements/runtime.txt
+python -m pip install --no-deps --no-build-isolation -e .
+
+infraflow --version
+infraflow doctor
+```
+
+Standard (unpinned build-isolated) alternative inside an active virtualenv: `python3 -m pip install -e .`.
+
+</details>
 
 ### 2. Run the Offline Core CLI Workflow (\$0.00 Cloud Spend)
 

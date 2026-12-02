@@ -10,21 +10,20 @@ InfraFlow adheres to modern Python packaging standards (PEP 517 / PEP 621) via `
 
 ### 1.1 Required vs. Optional Dependencies
 
-- **Required Python Runtime**: Python `3.10+` (`3.12` recommended) and the hash-verified runtime packages declared in [`pyproject.toml`](../../pyproject.toml) (`pyyaml`, `cryptography`, `pycparser`, `typing-extensions` locked in [`requirements/runtime.txt`](../../requirements/runtime.txt)).
+- **Required Python Runtime & Build Tooling**: Python `3.10+` (`3.12` recommended), PEP 517 build tooling from [`requirements/build.txt`](../../requirements/build.txt) (`setuptools`, `wheel`), and [`requirements/runtime.txt`](../../requirements/runtime.txt) (**5 total hash-locked packages**: 4 direct dependencies declared in [`pyproject.toml`](../../pyproject.toml)—`PyYAML`, `cryptography`, `pycparser`, `typing-extensions`—plus transitive `cffi`).
 - **Optional External Binaries** (required only for Terraform/OPA/security scanning commands and checked non-destructively by `infraflow doctor`):
   - **Core IaC & Policy**: `terraform >= 1.6.0`, `git >= 2.0`, `conftest`, `opa`
   - **Security & CI Audits**: `tflint`, `trivy`, `actionlint`, `zizmor`, `gitleaks`, `shellcheck`
 
-### 1.2 Recommended Installation: Isolated Virtualenv + Editable Mode
+### 1.2 Reproducible Editable Installation (Recommended: Python 3.10–3.12)
 
 ```bash
 # Create and activate an isolated virtual environment
 python3 -m venv .venv
 source .venv/bin/activate       # Linux / macOS / WSL2
-# On Windows PowerShell: .\.venv\Scripts\Activate.ps1
 
-# Install hash-verified runtime dependencies, then InfraFlow CLI
-python3 -m pip install --require-hashes -r requirements/runtime.txt
+# Install hash-verified PEP 517 build tooling and runtime dependencies, then editable CLI
+python3 -m pip install --require-hashes -r requirements/build.txt -r requirements/runtime.txt
 python3 -m pip install --no-deps --no-build-isolation -e .
 
 # Verify the console entrypoint is available in your PATH
@@ -32,18 +31,21 @@ which infraflow
 infraflow --version
 ```
 
-### 1.2 Standard Installation
-
-To install InfraFlow as a standard package:
+### 1.3 Reproducible Non-Editable / Alternative Unpinned Installation
 
 ```bash
-pip install .
+# Reproducible non-editable install inside an active virtual environment:
+python3 -m pip install --require-hashes -r requirements/build.txt -r requirements/runtime.txt
+python3 -m pip install --no-deps --no-build-isolation .
+
+# Standard unpinned alternative inside an active virtual environment (without --require-hashes):
+python3 -m pip install -e .     # or: python3 -m pip install .
 
 # Test invocation
 infraflow --version
 ```
 
-### 1.3 Windows 11 Native Installation
+### 1.4 Windows 11 Native Installation (PowerShell)
 
 On native Windows 11 (PowerShell or Command Prompt):
 ```powershell
@@ -51,15 +53,18 @@ On native Windows 11 (PowerShell or Command Prompt):
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
-# Install in editable mode
-pip install -e .
+# Reproducible hash-verified build + runtime install, then editable CLI
+python -m pip install --require-hashes -r requirements/build.txt -r requirements/runtime.txt
+python -m pip install --no-deps --no-build-isolation -e .
 
-# Pip automatically compiles/generates the launcher binary:
-# .\.venv\Scripts\infraflow.exe
+# Alternative standard unpinned install:
+# python -m pip install -e .
+
+# Pip generates the launcher binary at .\.venv\Scripts\infraflow.exe
 infraflow --version
 ```
 
-### 1.4 Zero-Install Standalone Execution (Backwards-Compatible)
+### 1.5 Zero-Install Standalone Execution (Backwards-Compatible)
 
 If you prefer not to install the package into your Python environment, you can run the direct wrapper script or invoke the module directly:
 
@@ -71,7 +76,7 @@ If you prefer not to install the package into your Python environment, you can r
 python3 -m infraflow.cli --version
 ```
 
-### 1.5 Clean Uninstallation
+### 1.6 Clean Uninstallation
 
 To remove InfraFlow completely:
 ```bash

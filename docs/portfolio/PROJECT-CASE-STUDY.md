@@ -35,7 +35,7 @@ Infrastructure teams managing multiple repositories across AWS, Azure, and GCP r
 ## 4. Architecture & Technology Choices
 
 - **Four-Tier Workflow & Platform Model** (see [`../architecture/DIAGRAMS.md`](../architecture/DIAGRAMS.md)): Separates core CI (`reusable-tf-{validate,security,plan,apply}.yml`), multi-cloud adapters (`reusable-tf-{aws,azure,gcp}.yml`), fleet contract governance (`reusable-tf-governance.yml` + `config/fleet-manifest.yaml`), and Python CLI / operational maturity engines (`infraflow/` + `scripts/`).
-- **Python 3.10–3.12 (`pyyaml`, `cryptography`, `sqlite3`, `fcntl`)**: Minimal runtime footprint intentionally constrained to 4 hash-pinned packages in [`requirements/runtime.txt`](../../requirements/runtime.txt) so the standalone wheel installs offline cleanly without heavy runtime transitive trees.
+- **Python 3.10–3.12 (`pyyaml`, `cryptography`, `sqlite3`, `fcntl`)**: Minimal runtime footprint intentionally limited to 4 direct dependencies declared in `pyproject.toml` (`PyYAML`, `cryptography`, `pycparser`, `typing-extensions`), compiling with transitive `cffi` to 5 hash-pinned runtime packages in [`requirements/runtime.txt`](../../requirements/runtime.txt) so the standalone wheel installs cleanly offline without heavy transitive trees.
 - **Terraform >= 1.6.0 & `mock_provider` + `.tftest.hcl`**: Native offline validation and module testing across five reference suites under [`examples/`](../../examples/) at \$0.00 spend.
 - **OPA / Conftest + TFLint + Trivy + Actionlint + Zizmor + Gitleaks**: Defense-in-depth static analysis covering Terraform HCL, generated plan JSON, workflow supply chain pinning, and secret history.
 

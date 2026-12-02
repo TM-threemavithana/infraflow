@@ -10,16 +10,19 @@ This walkthrough is designed for live technical interviews, portfolio evaluation
 ## Setup Before the Demo (~30 seconds)
 
 ```bash
+# Linux / macOS / WSL2 (Python 3.10–3.12)
 git clone https://github.com/TM-threemavithana/infraflow.git
 cd infraflow
 
 python3 -m venv .venv
 source .venv/bin/activate
-python3 -m pip install --require-hashes -r requirements/runtime.txt
+python3 -m pip install --require-hashes -r requirements/build.txt -r requirements/runtime.txt
 python3 -m pip install --no-deps --no-build-isolation -e .
 ```
 
-Optional external binaries (`terraform`, `conftest`, `opa`, `tflint`, `trivy`, `actionlint`, `zizmor`, `gitleaks`) enable Steps 5–6; Python CLI diagnostics and fleet governance run natively using the runtime lockfile.
+On Windows PowerShell: create `.venv` (`python -m venv .venv`), activate (`.\.venv\Scripts\Activate.ps1`), and run `python -m pip install --require-hashes -r requirements/build.txt -r requirements/runtime.txt` followed by `python -m pip install --no-deps --no-build-isolation -e .` (or `pip install -e .` as an unpinned alternative).
+
+`requirements/build.txt` provides PEP 517 build dependencies (`setuptools`, `wheel`), and `requirements/runtime.txt` locks 5 total runtime packages (4 direct dependencies—`PyYAML`, `cryptography`, `pycparser`, `typing-extensions`—plus transitive `cffi`). Optional external binaries (`terraform`, `conftest`, `opa`, `tflint`, `trivy`, `actionlint`, `zizmor`, `gitleaks`) enable Steps 5–6; Python CLI diagnostics and fleet governance run natively using the runtime lockfile.
 
 ---
 
