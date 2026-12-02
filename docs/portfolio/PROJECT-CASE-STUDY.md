@@ -1,6 +1,6 @@
 # InfraFlow — DevOps & Platform Engineering Case Study
 
-> **Context & Honesty Disclosure**: InfraFlow is an authored engineering portfolio project (`TM-threemavithana/infraflow`, latest published GitHub release `v0.8.0`, with `0.9.0` release candidate prepared on `release/v0.9.0`). It demonstrates multi-cloud platform engineering, DevSecOps automation, and fleet governance using Terraform `mock_provider` harnesses, offline state fixtures, and ephemeral software cryptographic keys with \$0.00 cloud expenditure—not production enterprise employment deployments.
+> **Context & Honesty Disclosure**: InfraFlow is an authored engineering portfolio project (`TM-threemavithana/infraflow`, latest published GitHub release [`v0.9.0`](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.9.0) at `98ba3a430ee1d198ccf5c59872e82afe533fa0cf`, while governed consumer repositories remain pinned at approved target `77484547406bee062a58ab7a6c18b07d0ed45379`). It demonstrates multi-cloud platform engineering, DevSecOps automation, and fleet governance using Terraform `mock_provider` harnesses, offline state fixtures, and ephemeral software cryptographic keys with \$0.00 cloud expenditure—not production enterprise employment deployments.
 
 ---
 

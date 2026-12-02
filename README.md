@@ -5,7 +5,7 @@
 [![Coverage Snapshot](https://img.shields.io/badge/Coverage_(Stmt%2BBranch)-76.60%25_(Gate_%E2%89%A575%25)-brightgreen.svg)](#testing-and-verification)
 [![Python](https://img.shields.io/badge/Python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](pyproject.toml)
 [![Terraform](https://img.shields.io/badge/Terraform-%3E%3D1.6.0-844FBA.svg)](https://www.terraform.io)
-[![Release](https://img.shields.io/badge/Release-v0.8.0-blue.svg)](https://github.com/TM-threemavithana/infraflow/releases)
+[![Release](https://img.shields.io/badge/Release-v0.9.0-blue.svg)](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.9.0)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 **InfraFlow** is an Internal Developer Platform (IDP) for security-governed, multi-cloud Terraform CI/CD delivery, compliance auditing, and multi-repository fleet upgrade orchestration—built to execute **100% locally and in CI with zero live cloud credentials and \$0.00 cloud expenditure**.
@@ -334,7 +334,7 @@ gitleaks detect --source . --verbose
 
 ## Roadmap, Contributing, and License
 
-- **Completed**: Milestones `G01`–`G10.5.1` (Core CI/CD, DevSecOps Gates, Plan Attestation/Encryption/Replay, Multi-Cloud Adapters, Multi-Repo Adoption, Operational Maturity G09, Unified CLI & Distributed Local Locking G10, plus `v0.9.0` hardening, modularization, and release preparation). Package version prepared: `0.9.0` ([`docs/release-notes-v0.9.0.md`](docs/release-notes-v0.9.0.md), [`CHANGELOG.md`](CHANGELOG.md)); current published GitHub release: [`v0.8.0`](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.8.0) (approved consumer fleet deployments remain pinned to `77484547...` until separate staged rollout authorization).
+- **Completed**: Milestones `G01`–`G10.5.1` (Core CI/CD, DevSecOps Gates, Plan Attestation/Encryption/Replay, Multi-Cloud Adapters, Multi-Repo Adoption, Operational Maturity G09, Unified CLI & Distributed Local Locking G10, plus `v0.9.0` hardening, modularization, and release governance). Latest published GitHub release: [`v0.9.0`](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.9.0) (release commit `98ba3a430ee1d198ccf5c59872e82afe533fa0cf`; see [`docs/release-notes-v0.9.0.md`](docs/release-notes-v0.9.0.md), [`CHANGELOG.md`](CHANGELOG.md)). Approved consumer fleet deployments remain pinned to `77484547406bee062a58ab7a6c18b07d0ed45379` (rollback `be51718f06a2662099500a710e93e6e8201b4f1c`) until separate staged rollout authorization; the immutable `v0.9.0` wheel/sdist retains the fleet manifest snapshot from its `98ba3a43...` build commit while `main` records post-publication release metadata.
 - **Future Horizons (Post-`v0.9.0`)**: Cloud-backed distributed lock drivers (`DynamoDB`, `Azure Blob Lease`, `GCS Preconditions`) for cross-runner locking, external durable replay ledger storage, and live-account integration harnesses.
 - **Contributing**: See [`CONTRIBUTING.md`](CONTRIBUTING.md) for local quality gate expectations and security invariants.
 - **License**: Apache License, Version 2.0 — see [`LICENSE`](LICENSE).

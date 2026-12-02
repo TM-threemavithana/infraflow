@@ -6,9 +6,10 @@ This project adheres to [Semantic Versioning 2.0.0](https://semver.org/) for pla
 
 ---
 
-## [0.9.0] — Release Candidate Preparation (`release/v0.9.0`)
+## [0.9.0] — Published (`2026-12-02`)
 
-- **Status**: Release preparation open against `main` (not yet tagged or published to GitHub Releases; current latest published GitHub Release remains `v0.8.0`).
+- **GitHub Release**: [`v0.9.0`](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.9.0) (`2026-12-02T06:46:53Z`)
+- **Released Source Commit**: `98ba3a430ee1d198ccf5c59872e82afe533fa0cf` (verified by [`InfraFlow CI #46825457314`](https://github.com/TM-threemavithana/infraflow/actions/runs/46825457314) and [`Fleet Observability #46825481668`](https://github.com/TM-threemavithana/infraflow/actions/runs/46825481668))
 - **Detailed Notes**: [`docs/release-notes-v0.9.0.md`](docs/release-notes-v0.9.0.md)
 
 ### Added
@@ -21,7 +22,7 @@ This project adheres to [Semantic Versioning 2.0.0](https://semver.org/) for pla
 
 ### Changed
 - Reconciled progressive consumer fleet upgrade from `2ce0ddd5...` to `77484547...` across `infraflow-consumer-networking`, `infraflow-consumer-application`, and `infraflow-consumer-data-platform` while retaining verified rollback compatibility (`be51718f...`).
-- Synchronized package metadata, runtime constants, and CLI reporting cleanly to `0.9.0` while keeping `config/fleet-manifest.yaml` unchanged during Phase 9A; post-publication metadata reconciliation updates only `current_release_tag` and `current_release_sha`, preserving approved consumer deployment target `77484547...`, existing consumer pins, and known-good rollback `be51718f...` until separate staged rollout authorization.
+- Synchronized package metadata, runtime constants, and CLI reporting to `0.9.0` on tagged commit `98ba3a430ee1d198ccf5c59872e82afe533fa0cf`; post-publication metadata reconciliation updates only `current_release_tag` and `current_release_sha` on `main` (preserving immutable `v0.9.0` build artifacts, approved consumer deployment target `77484547406bee062a58ab7a6c18b07d0ed45379`, existing consumer pins, and known-good rollback `be51718f06a2662099500a710e93e6e8201b4f1c` until separate staged rollout authorization).
 
 ### Fixed
 - Eliminated privileged `sudo` fixture setups and hardcoded machine/binary paths (`INFRAFLOW_PLATFORM_DIR`, `INFRAFLOW_FLEET_ROOT`, `INFRAFLOW_CONFTEST_BIN`, `shutil.which`).
