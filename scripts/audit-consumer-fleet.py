@@ -19,10 +19,21 @@ Exit Codes:
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+_SCRIPT_REPO_ROOT = Path(__file__).resolve().parent.parent
+if (_SCRIPT_REPO_ROOT / "infraflow").is_dir() and str(_SCRIPT_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_REPO_ROOT))
+
+from infraflow.environment import (  # noqa: E402
+    resolve_consumer_directory,
+    resolve_fleet_selection,
+    resolve_platform_dir,
+)
 
 try:
     import yaml
@@ -32,18 +43,21 @@ except ImportError:
 DEFAULT_CONSUMER_REPOS = [
     {
         "name": "infraflow-consumer-networking",
+        "consumer_id": "consumer-networking",
         "owner": "TM-threemavithana",
         "workload": "networking",
         "expected_adapter": "aws",
     },
     {
         "name": "infraflow-consumer-application",
+        "consumer_id": "consumer-application",
         "owner": "TM-threemavithana",
         "workload": "application",
         "expected_adapter": "azure",
     },
     {
         "name": "infraflow-consumer-data-platform",
+        "consumer_id": "consumer-data-platform",
         "owner": "TM-threemavithana",
         "workload": "data-platform",
         "expected_adapter": "gcp",
@@ -197,7 +211,31 @@ def calculate_drift_severity(report: Dict[str, Any], expected_sha: str) -> str:
     return "NONE"
 
 
+def resolve_default_platform_dir() -> Path:
+    """Discovers the InfraFlow platform repository root portably."""
+    return resolve_platform_dir(_SCRIPT_REPO_ROOT)
+
+
+def resolve_default_fleet_root(platform_dir: Path) -> Path:
+    """Resolves default local fleet root consistently without mixing siblings and fixtures."""
+    return resolve_fleet_selection(platform_dir=platform_dir, consumers=DEFAULT_CONSUMER_REPOS).root
+
+
+def resolve_consumer_repo_dir(fleet_root: Optional[Path], platform_dir: Path, item: Dict[str, str]) -> Path:
+    """Resolves a single consumer directory under the consistent fleet selection."""
+    selection = resolve_fleet_selection(
+        platform_dir=platform_dir,
+        explicit_fleet_root=fleet_root,
+        consumers=DEFAULT_CONSUMER_REPOS,
+    )
+    resolved = resolve_consumer_directory(selection, item)
+    if resolved is not None:
+        return resolved
+    return selection.root / item["name"]
+
+
 def main():
+    default_platform = resolve_default_platform_dir()
     parser = argparse.ArgumentParser(
         description="InfraFlow Central Consumer Fleet Governance Auditor",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -211,13 +249,13 @@ def main():
     parser.add_argument(
         "--fleet-root",
         type=Path,
-        default=Path("/home/tharuka/projects"),
-        help="Root directory containing cloned consumer repositories",
+        default=None,
+        help="Root directory containing cloned consumer repositories (default: env INFRAFLOW_FLEET_ROOT or auto-detected sibling/fixture root)",
     )
     parser.add_argument(
         "--platform-dir",
         type=Path,
-        default=Path("/home/tharuka/projects/infraflow"),
+        default=default_platform,
         help="Path to InfraFlow platform repository",
     )
     parser.add_argument(
@@ -283,8 +321,14 @@ def main():
                 all_compliant = False
             fleet_reports.append(report)
     else:
+        selection = resolve_fleet_selection(
+            platform_dir=args.platform_dir,
+            explicit_fleet_root=args.fleet_root,
+            consumers=DEFAULT_CONSUMER_REPOS,
+        )
         for item in DEFAULT_CONSUMER_REPOS:
-            repo_dir = args.fleet_root / item["name"]
+            resolved = resolve_consumer_directory(selection, item)
+            repo_dir = resolved if resolved is not None else (selection.root / item["name"])
             if not repo_dir.is_dir():
                 fleet_reports.append({
                     "repository": item["name"],

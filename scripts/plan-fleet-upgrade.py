@@ -25,6 +25,16 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+_SCRIPT_REPO_ROOT = Path(__file__).resolve().parent.parent
+if (_SCRIPT_REPO_ROOT / "infraflow").is_dir() and str(_SCRIPT_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_REPO_ROOT))
+
+from infraflow.environment import (  # noqa: E402
+    resolve_consumer_directory,
+    resolve_fleet_selection,
+    resolve_platform_dir,
+)
+
 try:
     import yaml
 except ImportError:
@@ -532,7 +542,32 @@ def apply_consumer_upgrade(
     return True, logs
 
 
+def resolve_default_platform_dir() -> Path:
+    """Discovers the InfraFlow platform repository root portably."""
+    return resolve_platform_dir(_SCRIPT_REPO_ROOT)
+
+
+def resolve_consumer_repo_path(
+    fleet_root: Optional[Path],
+    platform_dir: Path,
+    consumer: Dict[str, Any],
+    consumers: Optional[List[Dict[str, Any]]] = None,
+) -> Path:
+    """Resolves a consumer directory strictly under the consistent fleet selection."""
+    selection = resolve_fleet_selection(
+        platform_dir=platform_dir,
+        explicit_fleet_root=fleet_root,
+        consumers=consumers,
+    )
+    resolved = resolve_consumer_directory(selection, consumer)
+    if resolved is not None:
+        return resolved
+    repo_name = consumer["repository"].split("/")[-1]
+    return selection.root / (repo_name or consumer.get("consumer_id", ""))
+
+
 def main():
+    default_platform = resolve_default_platform_dir()
     parser = argparse.ArgumentParser(
         description="InfraFlow Fleet Upgrade Planner, Drift Detector & Rollback Orchestrator",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -547,13 +582,13 @@ def main():
     parser.add_argument(
         "--fleet-root",
         type=Path,
-        default=Path("/home/tharuka/projects"),
-        help="Root directory containing cloned consumer repositories",
+        default=None,
+        help="Root directory containing cloned consumer repositories (default: env INFRAFLOW_FLEET_ROOT or auto-detected sibling/fixture root)",
     )
     parser.add_argument(
         "--platform-dir",
         type=Path,
-        default=Path("/home/tharuka/projects/infraflow"),
+        default=default_platform,
         help="Path to InfraFlow platform repository",
     )
     parser.add_argument(
@@ -633,17 +668,25 @@ def main():
             print("==============================================================================")
         sys.exit(0)
 
-    # 2. Inspect Fleet Repositories
+    # 2. Inspect Fleet Repositories using consistent fleet selection
+    selection = resolve_fleet_selection(
+        platform_dir=args.platform_dir,
+        explicit_fleet_root=args.fleet_root,
+        consumers=manifest["consumers"],
+    )
     fleet_reports: List[Dict[str, Any]] = []
     has_drift = False
 
     for c in manifest["consumers"]:
         repo_name = c["repository"].split("/")[-1]
-        repo_path = args.fleet_root / repo_name
+        resolved = resolve_consumer_directory(selection, c)
+        repo_path = resolved if resolved is not None else (selection.root / (repo_name or c["consumer_id"]))
         report = inspect_consumer_repo(repo_path, c)
         if report["drift_detected"]:
             has_drift = True
         fleet_reports.append(report)
+
+    missing_consumers = [r["consumer_id"] for r in fleet_reports if not r["exists_locally"]]
 
     # 3. Action: --inventory
     if args.inventory:
@@ -722,6 +765,23 @@ def main():
 
     # 6. Action: --apply or --rollback
     if args.apply or args.rollback:
+        if selection.source in ("explicit_arg", "env", "siblings_partial") and (not selection.is_complete or missing_consumers):
+            msg = (
+                f"Incomplete fleet under authoritative {selection.source} root '{selection.root}' "
+                f"(layout={selection.layout}): missing consumer(s): {', '.join(missing_consumers)}"
+            )
+            if args.json:
+                print(json.dumps({
+                    "success": False,
+                    "actions": [msg],
+                    "fleet_source": selection.source,
+                    "fleet_layout": selection.layout,
+                    "missing_consumers": missing_consumers,
+                }, indent=2))
+            else:
+                print(f"[FAIL] {msg}", file=sys.stderr)
+            sys.exit(1)
+
         target_stage = args.stage
         target_consumer = args.consumer
         is_rollback = args.rollback
@@ -740,7 +800,8 @@ def main():
                 continue
 
             repo_name = c["repository"].split("/")[-1]
-            repo_path = args.fleet_root / repo_name
+            resolved = resolve_consumer_directory(selection, c)
+            repo_path = resolved if resolved is not None else (selection.root / (repo_name or cid))
             target_sha = c["rollback_sha"] if is_rollback else c["target_sha"]
 
             ok, logs = apply_consumer_upgrade(repo_path, target_sha, is_rollback=is_rollback)
@@ -764,6 +825,21 @@ def main():
 
     # 7. Action: --plan (Default)
     plan = generate_upgrade_plan(manifest, fleet_reports)
+    if selection.source in ("explicit_arg", "env", "siblings_partial") and (not selection.is_complete or missing_consumers):
+        msg = (
+            f"Incomplete fleet under authoritative {selection.source} root '{selection.root}' "
+            f"(layout={selection.layout}): missing consumer(s): {', '.join(missing_consumers)}"
+        )
+        if args.json:
+            plan["fleet_source"] = selection.source
+            plan["fleet_layout"] = selection.layout
+            plan["missing_consumers"] = missing_consumers
+            plan["error"] = msg
+            print(json.dumps(plan, indent=2))
+        else:
+            print(f"[FAIL] {msg}", file=sys.stderr)
+        sys.exit(1)
+
     if args.json:
         print(json.dumps(plan, indent=2))
     else:

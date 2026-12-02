@@ -46,13 +46,17 @@ AZURE_REF_MODULE = os.path.join(REPO_ROOT, "examples", "azure-reference-module")
 
 def get_conftest_bin():
     """Finds conftest binary across known PATH and user local bin locations."""
-    for loc in [
+    candidates = [
+        os.environ.get("INFRAFLOW_CONFTEST_BIN"),
         shutil.which("conftest"),
-        "/home/tharuka/.local/bin/conftest",
         os.path.expanduser("~/.local/bin/conftest"),
         "/usr/local/bin/conftest",
         "/usr/bin/conftest",
-    ]:
+    ]
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    if runner_temp:
+        candidates.insert(0, os.path.join(runner_temp, "bin", "conftest"))
+    for loc in candidates:
         if loc and os.path.isfile(loc) and os.access(loc, os.X_OK):
             return loc
     return None

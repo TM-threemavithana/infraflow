@@ -79,12 +79,15 @@ STORAGE_POLICY = os.path.join(REPO_ROOT, "policies", "azure", "storage_backend.r
 def get_conftest_bin():
     """Finds conftest binary across known PATH and user local bin locations."""
     candidates = [
+        os.environ.get("INFRAFLOW_CONFTEST_BIN"),
         shutil.which("conftest"),
-        "/home/tharuka/.local/bin/conftest",
         os.path.expanduser("~/.local/bin/conftest"),
         "/usr/local/bin/conftest",
         "/usr/bin/conftest",
     ]
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    if runner_temp:
+        candidates.insert(0, os.path.join(runner_temp, "bin", "conftest"))
     for c in candidates:
         if c and os.path.isfile(c) and os.access(c, os.X_OK):
             return c

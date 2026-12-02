@@ -32,6 +32,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+_SCRIPT_REPO_ROOT = Path(__file__).resolve().parent.parent
+if (_SCRIPT_REPO_ROOT / "infraflow").is_dir() and str(_SCRIPT_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_REPO_ROOT))
+
+from infraflow.environment import (  # noqa: E402
+    resolve_consumer_directory,
+    resolve_fleet_selection,
+    resolve_platform_dir,
+)
+
 try:
     import yaml
 except ImportError:
@@ -330,36 +340,26 @@ def evaluate_consumer_compliance(
 
 def generate_compliance_report(
     manifest_path: Path,
-    fleet_root: Path,
+    fleet_root: Optional[Path] = None,
     telemetry_path: Optional[Path] = None,
     drift_dir: Optional[Path] = None,
     campaign_file: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Generates the full fleet compliance summary."""
+    """Generates the full fleet compliance summary using consistent fleet discovery."""
     manifest = load_fleet_manifest(manifest_path)
     consumers = manifest.get("consumers", [])
+
+    selection = resolve_fleet_selection(
+        platform_dir=resolve_platform_dir(_SCRIPT_REPO_ROOT),
+        explicit_fleet_root=fleet_root,
+        consumers=consumers,
+    )
 
     reports: List[Dict[str, Any]] = []
     for c in consumers:
         repo_name = c.get("repository", "").split("/")[-1]
         cid = c.get("consumer_id", "")
-
-        # Try fleet_root / repo_name, fleet_root / cid, fleet_root / workload_type, then fixtures / consumers / ...
-        cand0 = fleet_root / (c.get("workload_type") or "")
-        cand1 = fleet_root / repo_name
-        cand2 = fleet_root / cid
-        cand3 = fleet_root / "fixtures" / "consumers" / (c.get("workload_type") or "")
-
-        chosen_path = None
-        for cand in (cand0, cand1, cand2, cand3):
-            if cand.is_dir():
-                chosen_path = cand
-                break
-
-        if not chosen_path and (fleet_root == Path(".") or str(fleet_root) == "."):
-            cand4 = Path(f"/home/tharuka/projects/{repo_name}")
-            if cand4.is_dir():
-                chosen_path = cand4
+        chosen_path = resolve_consumer_directory(selection, c)
 
         # Check for per-consumer drift report if drift_dir provided
         consumer_drift_report = None
@@ -381,6 +381,8 @@ def generate_compliance_report(
 
     total_scores = [r["total_score"] for r in reports]
     fleet_score = round(sum(total_scores) / len(total_scores), 1) if total_scores else 0.0
+    missing_consumers = [r["consumer_id"] for r in reports if not r.get("exists_locally")]
+    fleet_is_complete = bool(selection.is_complete and not missing_consumers)
 
     if fleet_score >= 95.0:
         fleet_status = "COMPLIANT"
@@ -441,6 +443,10 @@ def generate_compliance_report(
             "compliant_consumers": sum(1 for r in reports if r["status"] == "COMPLIANT"),
             "warning_consumers": sum(1 for r in reports if r["status"] == "WARNING"),
             "non_compliant_consumers": sum(1 for r in reports if r["status"] == "NON_COMPLIANT"),
+            "missing_consumers": missing_consumers,
+            "fleet_layout": selection.layout,
+            "fleet_selection_source": selection.source,
+            "fleet_is_complete": fleet_is_complete,
             "fleet_compliance_score": fleet_score,
             "fleet_status": fleet_status,
         },
@@ -815,8 +821,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--fleet-root",
-        default=".",
-        help="Root path containing consumer repository clones or fixtures (default: .)",
+        default=None,
+        help="Root path containing consumer repository clones or fixtures (default: INFRAFLOW_FLEET_ROOT or auto-detected)",
     )
     parser.add_argument(
         "--telemetry-path",
@@ -855,7 +861,10 @@ def main() -> int:
     args = parse_args()
 
     manifest_p = Path(args.manifest)
-    fleet_r = Path(args.fleet_root)
+    if args.fleet_root is not None and not str(args.fleet_root).strip():
+        sys.stderr.write("[ERROR] Compliance report generation failed: --fleet-root cannot be empty\n")
+        return 1
+    fleet_r = Path(args.fleet_root) if args.fleet_root is not None else None
     telemetry_p = Path(args.telemetry_path) if args.telemetry_path else None
     drift_d = Path(args.drift_dir) if args.drift_dir else None
     campaign_f = Path(args.campaign_file) if args.campaign_file else None
@@ -896,6 +905,7 @@ def main() -> int:
 
     # Print summary to console
     summary = report_data["fleet_summary"]
+    missing_consumers = summary.get("missing_consumers", [])
     print("\n" + "=" * 78)
     print(">>> InfraFlow Fleet Compliance Posture Summary")
     print("=" * 78)
@@ -904,7 +914,19 @@ def main() -> int:
     print(f"Total Registered Fleets: {summary['total_consumers']}")
     print(f"Compliant Fleets       : {summary['compliant_consumers']}")
     print(f"Warnings / Violations  : {summary['warning_consumers']} / {summary['non_compliant_consumers']}")
+    if missing_consumers:
+        print(f"Missing Consumers      : {', '.join(missing_consumers)}")
     print("=" * 78)
+
+    if not summary.get("fleet_is_complete", False) or missing_consumers:
+        missing_desc = ", ".join(missing_consumers) if missing_consumers else "unknown"
+        sys.stderr.write(
+            f"[FAILED] Incomplete fleet selection "
+            f"(source={summary.get('fleet_selection_source', 'unknown')}, "
+            f"layout={summary.get('fleet_layout', 'unknown')}): "
+            f"missing registered consumer(s): {missing_desc}\n"
+        )
+        return 1
 
     if args.enforce_threshold > 0.0:
         if summary["fleet_compliance_score"] < args.enforce_threshold:
