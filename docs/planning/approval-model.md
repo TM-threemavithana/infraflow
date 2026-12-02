@@ -189,12 +189,12 @@ In milestone **G04.1.4**, InfraFlow adopted **GitHub Artifact Attestations** (`a
 ## 10. Repository-Level Governance Ruleset & Enterprise Scaling Architecture
 
 ### 10.1 Current Architecture: Solo-Maintainer Rulesets
-For the personal, public InfraFlow repositories (`TM-threemavithana/infraflow` and `TM-threemavithana/infraflow-consumer-test`), governance is enforced via repository-level GitHub Rulesets ([.github/rulesets/main-ruleset.json](file:///home/tharuka/projects/infraflow/.github/rulesets/main-ruleset.json)):
+For the personal, public InfraFlow repositories (`TM-threemavithana/infraflow` and `TM-threemavithana/infraflow-consumer-test`), governance is enforced via repository-level GitHub Rulesets ([.github/rulesets/main-ruleset.json](../../.github/rulesets/main-ruleset.json)):
 - **Pull Request Requirement (Solo-Maintainer Compatible)**: Changes must be submitted via PR (direct push blocked). Configured with `required_approving_review_count: 0` to prevent deadlocks for a solo maintainer, where GitHub prohibits authors from approving their own PRs.
 - **Stale Approval Dismissal**: `dismiss_stale_reviews_on_push: true` automatically revokes approvals when new commits are introduced.
 - **Strict Status Checks**: Branches must be up-to-date with `main` before merging (`strict_required_status_checks_policy: true`).
 - **Enforced Check Source**: Status checks must originate from GitHub Actions (`integration_id: 15368`).
-- **CODEOWNERS Ownership & Review Routing**: [.github/CODEOWNERS](file:///home/tharuka/projects/infraflow/.github/CODEOWNERS) assigns ownership of sensitive paths (`.github/workflows/**`, `policies/trust/**`, `scripts/verify-plan-integrity.py`).
+- **CODEOWNERS Ownership & Review Routing**: [.github/CODEOWNERS](../../.github/CODEOWNERS) assigns ownership of sensitive paths (`.github/workflows/**`, `policies/trust/**`, `scripts/verify-plan-integrity.py`).
 - **Linear History & Force Push Blocks**: Non-fast-forward updates (`non_fast_forward`) and branch deletions (`deletion`) are blocked.
 - **Zero Bypass Actors**: `bypass_actors: []` ensures platform rules apply equally to all contributors.
 

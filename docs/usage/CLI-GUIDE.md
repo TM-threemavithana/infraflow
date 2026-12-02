@@ -8,21 +8,27 @@ Welcome to the **InfraFlow Unified CLI (`infraflow`)** developer guide. This gui
 
 InfraFlow adheres to modern Python packaging standards (PEP 517 / PEP 621) via `pyproject.toml`. It provides an executable console entry point (`infraflow`) that operates seamlessly across Linux, WSL2 (Ubuntu), macOS, and Windows 11.
 
-### 1.1 Recommended Installation: Editable Development Mode
+### 1.1 Required vs. Optional Dependencies
 
-For platform engineers and active contributors, editable installation links directly to the local source tree without copying files:
+- **Required Python Runtime**: Python `3.10+` (`3.12` recommended) and the hash-verified runtime packages declared in [`pyproject.toml`](../../pyproject.toml) (`pyyaml`, `cryptography`, `pycparser`, `typing-extensions` locked in [`requirements/runtime.txt`](../../requirements/runtime.txt)).
+- **Optional External Binaries** (required only for Terraform/OPA/security scanning commands and checked non-destructively by `infraflow doctor`):
+  - **Core IaC & Policy**: `terraform >= 1.6.0`, `git >= 2.0`, `conftest`, `opa`
+  - **Security & CI Audits**: `tflint`, `trivy`, `actionlint`, `zizmor`, `gitleaks`, `shellcheck`
+
+### 1.2 Recommended Installation: Isolated Virtualenv + Editable Mode
 
 ```bash
-# Optional: create and activate an isolated virtual environment
+# Create and activate an isolated virtual environment
 python3 -m venv .venv
 source .venv/bin/activate       # Linux / macOS / WSL2
 # On Windows PowerShell: .\.venv\Scripts\Activate.ps1
 
-# Install InfraFlow in editable development mode
-pip install -e .
+# Install hash-verified runtime dependencies, then InfraFlow CLI
+python3 -m pip install --require-hashes -r requirements/runtime.txt
+python3 -m pip install --no-deps --no-build-isolation -e .
 
 # Verify the console entrypoint is available in your PATH
-which infraflow                 # Linux/WSL: outputs /path/to/.venv/bin/infraflow
+which infraflow
 infraflow --version
 ```
 
@@ -189,18 +195,21 @@ infraflow drift \
 Plans, applies, or rolls back platform reusable workflow upgrades across registered consumer repositories.
 
 ```bash
-# Generate upgrade dry-run plan across the fleet
-infraflow upgrade -m config/fleet-manifest.yaml --plan
+# Preview fleet upgrade plan using bundled reference fixtures (or an explicit complete fleet root)
+infraflow upgrade -m config/fleet-manifest.yaml --fleet-root fixtures/consumers --plan
 
-# Plan upgrade for a specific target consumer
-infraflow upgrade -m config/fleet-manifest.yaml --plan --consumer consumer-networking
+# Plan upgrade for a specific target consumer within a complete uniform fleet
+infraflow upgrade -m config/fleet-manifest.yaml --fleet-root fixtures/consumers --plan --consumer consumer-networking
 
-# Apply upgrade to Canary stage consumers
-infraflow upgrade -m config/fleet-manifest.yaml --apply --stage canary
+# Apply upgrade to Canary stage consumers (requires a complete, clean uniform fleet directory)
+infraflow upgrade -m config/fleet-manifest.yaml --fleet-root /path/to/fleet --apply --stage canary
 
 # Emergency rollback: restore consumers to known-good baseline SHA
-infraflow upgrade -m config/fleet-manifest.yaml --rollback
+infraflow upgrade -m config/fleet-manifest.yaml --fleet-root /path/to/fleet --rollback
 ```
+
+> [!NOTE]
+> **Fail-Closed Fleet Discovery**: `infraflow upgrade`, `audit-consumer-fleet.py`, `orchestrate-campaign.py`, `generate-compliance-dashboard.py`, and `verify-operational-maturity.py` require a complete uniform directory layout (`repository`, `consumer_id`, or `workload` names matching every registered consumer in `config/fleet-manifest.yaml`). Explicit `--fleet-root` (including `.`) and `INFRAFLOW_FLEET_ROOT` overrides never fall back silently to `fixtures/consumers` when consumers are missing.
 
 ---
 
@@ -236,8 +245,8 @@ infraflow init --name payment-gateway --adapter aws --force
 ```
 
 #### Generated Components:
-1. `infraflow.config.yaml`: Schema v1.0 configuration with immutable SHA pinning.
-2. `.github/workflows/infraflow-ci.yml`: Standardized workflow invoking approved reusable platform workflows (`@be51718f...`).
+1. `infraflow.config.yaml`: Schema v1.0 configuration with immutable 40-char SHA pinning (auto-discovered from current `HEAD` or set explicitly via `--platform-sha`).
+2. `.github/workflows/infraflow-ci.yml`: Standardized workflow invoking approved reusable platform workflows pinned to an immutable 40-char SHA (such as `@77484547406bee062a58ab7a6c18b07d0ed45379`).
 3. `terraform/`: Complete cloud-free testable Terraform module with `terraform_data` and native tests (`unit.tftest.hcl`).
 4. `policies/local_governance.rego`: Consumer-local Rego policy contract.
 5. `README.md` and `.infraflow-metadata.json`: Documentation and scaffolding provenance metadata.
@@ -270,7 +279,21 @@ infraflow register \
 
 ---
 
-### 3.6 Secret Defense Scanning (`scripts/scan-secrets.py`)
+### 3.7 `infraflow lock inspect` — Distributed State Lock Inspection (G10.4)
+
+Inspects single-host `LocalFSDriver` distributed state locks and durable high-water-mark (HWM) fencing records:
+
+```bash
+# Inspect lock record and current monotonic HWM fencing token
+infraflow lock inspect aws:networking:dev --lock-dir /tmp/infraflow-locks
+
+# Emit machine-readable JSON status
+infraflow lock inspect aws:networking:dev --lock-dir /tmp/infraflow-locks --json
+```
+
+---
+
+### 3.8 Secret Defense Scanning (`scripts/scan-secrets.py`)
 
 Mandatory consumer-side credential scanner executed prior to speculative planning:
 
@@ -295,7 +318,7 @@ Key Invariants:
 
 ---
 
-### 3.7 Semantic Destruction & Policy Evaluation
+### 3.9 Semantic Destruction & Policy Evaluation
 
 Enforce multi-cloud semantic critical resource protection across AWS, Azure, and GCP:
 
@@ -347,3 +370,14 @@ Key Invariants:
 - **Fail-Closed Symlink Rejection:** The CLI strictly rejects symbolic links (`os.path.islink`) across input parameters to prevent file-descriptor hijacking.
 - **Subprocess Security:** Binary invocations strictly avoid `shell=True`, preventing command-injection attacks.
 - **Automated Secret Redaction:** All console outputs and JSON payloads scrub sensitive credentials (`AKIA...`, `ghp_...`, private keys).
+
+---
+
+## 6. Common Failure Conditions & Resolutions
+
+| Symptom / Failure Output | Likely Cause | Resolution |
+|---|---|---|
+| `Incomplete fleet selection ... missing registered consumer(s)` | Explicit `--fleet-root` (including `.`) or `INFRAFLOW_FLEET_ROOT` is missing one or more manifest consumers or mixes directory layouts. | Provide a complete uniform fleet directory or pass `--fleet-root fixtures/consumers` for bundled reference fixtures. |
+| `Conftest` / `terraform` warning or failure in `infraflow doctor` | Optional external binary is not on `PATH` or `~/.local/bin`. | Install missing binary or set `INFRAFLOW_CONFTEST_BIN` / verify `PATH` includes the tool binary. |
+| `Security invariant breach` (Exit `2`) | Input path is a symlink or contains `..` directory traversal. | Pass canonical, non-symlink file or directory paths within the workspace. |
+| `Fleet compliance score ... is below mandatory threshold` | All registered consumers exist, but aggregate posture fell below `--enforce-threshold`. | Inspect generated JSON/Markdown findings (missing scanners, mutable workflow pins, SHA drift) and remediate. |

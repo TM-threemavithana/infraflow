@@ -1,8 +1,8 @@
 # InfraFlow — Platform Versioning, Pinning & Upgrade Policy
 
-> **Audience:** Platform Engineers, Repository Maintainers, and Security Auditors  
-> **Platform Version:** v0.5.0 (`2ce0ddd5de01530b6bf7aba749f0081620fb9b27`)  
-> **Standard:** Semantic Versioning 2.0.0, SLSA Level 3 Supply Chain Controls
+> **Audience:** Platform Engineers, Repository Maintainers, and Security Auditors
+> **Current Release:** `v0.8.0` (Approved Fleet Target SHA: `77484547406bee062a58ab7a6c18b07d0ed45379`)
+> **Standard:** Semantic Versioning 2.0.0, Immutable 40-Character SHA Pinning
 
 ---
 

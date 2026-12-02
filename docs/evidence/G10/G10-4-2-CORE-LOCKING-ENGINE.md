@@ -14,7 +14,7 @@
 
 ## 1. Executive Summary
 
-Milestone G10.4.2 delivers the reference implementation of the InfraFlow distributed locking and concurrency engine ([`infraflow/locking.py`](file:///home/tharuka/projects/infraflow/infraflow/locking.py)), realizing the architecture specified in [`docs/architecture/G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md`](file:///home/tharuka/projects/infraflow/docs/architecture/G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md).
+Milestone G10.4.2 delivers the reference implementation of the InfraFlow distributed locking and concurrency engine ([`infraflow/locking.py`](../../../infraflow/locking.py)), realizing the architecture specified in [`docs/architecture/G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md`](../../architecture/G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md).
 
 All security and operational invariants specified in G10.4.1-R are strictly enforced:
 - **Zero Cloud Spend:** Operates completely offline with zero cloud credentials.
@@ -31,12 +31,12 @@ All security and operational invariants specified in G10.4.1-R are strictly enfo
 
 | File Path | Deliverable Category | Description | Verification Status |
 |---|---|---|---|
-| [`infraflow/locking.py`](file:///home/tharuka/projects/infraflow/infraflow/locking.py) | Platform Core Library | Production implementation of `DistributedLockDriver`, `LocalFSDriver`, `MockDistributedDriver`, `LockManager`, `LockHandle`, models, and error taxonomy. | **VERIFIED (Complete, 0 Errors)** |
-| [`infraflow/__init__.py`](file:///home/tharuka/projects/infraflow/infraflow/__init__.py) | Package Exports | Exposes public distributed locking classes and exceptions in top-level `infraflow` namespace. | **VERIFIED (Complete)** |
-| [`scripts/emit-telemetry.py`](file:///home/tharuka/projects/infraflow/scripts/emit-telemetry.py) | Platform Observability | Added 8 distributed locking event types (`lock_acquired`, `lock_renewed`, `lock_released`, etc.) to `VALID_EVENT_TYPES`. | **VERIFIED (Schema Compliant)** |
-| [`tests/test_distributed_locking.py`](file:///home/tharuka/projects/infraflow/tests/test_distributed_locking.py) | Automated Test Suite | Comprehensive adversarial unit test suite with 18 scenarios testing concurrency, fault injection, monotonicity, and attacks. | **VERIFIED (18/18 Passed)** |
-| [`docs/evidence/G10/G10-4-2-CORE-LOCKING-ENGINE.md`](file:///home/tharuka/projects/infraflow/docs/evidence/G10/G10-4-2-CORE-LOCKING-ENGINE.md) | Audit Documentation | Formal implementation evidence, verification log, security analysis, and limitations disclosure. | **VERIFIED (Complete)** |
-| [`docs/architecture/MILESTONES.md`](file:///home/tharuka/projects/infraflow/docs/architecture/MILESTONES.md) | Platform Milestones | Added Milestone G10.4.2 acceptance criteria (AC-G10-37 through AC-G10-44). | **VERIFIED (Complete)** |
+| [`infraflow/locking.py`](../../../infraflow/locking.py) | Platform Core Library | Production implementation of `DistributedLockDriver`, `LocalFSDriver`, `MockDistributedDriver`, `LockManager`, `LockHandle`, models, and error taxonomy. | **VERIFIED (Complete, 0 Errors)** |
+| [`infraflow/__init__.py`](../../../infraflow/__init__.py) | Package Exports | Exposes public distributed locking classes and exceptions in top-level `infraflow` namespace. | **VERIFIED (Complete)** |
+| [`scripts/emit-telemetry.py`](../../../scripts/emit-telemetry.py) | Platform Observability | Added 8 distributed locking event types (`lock_acquired`, `lock_renewed`, `lock_released`, etc.) to `VALID_EVENT_TYPES`. | **VERIFIED (Schema Compliant)** |
+| [`tests/test_distributed_locking.py`](../../../tests/test_distributed_locking.py) | Automated Test Suite | Comprehensive adversarial unit test suite with 18 scenarios testing concurrency, fault injection, monotonicity, and attacks. | **VERIFIED (18/18 Passed)** |
+| [`docs/evidence/G10/G10-4-2-CORE-LOCKING-ENGINE.md`](G10-4-2-CORE-LOCKING-ENGINE.md) | Audit Documentation | Formal implementation evidence, verification log, security analysis, and limitations disclosure. | **VERIFIED (Complete)** |
+| [`docs/architecture/MILESTONES.md`](../../architecture/MILESTONES.md) | Platform Milestones | Added Milestone G10.4.2 acceptance criteria (AC-G10-37 through AC-G10-44). | **VERIFIED (Complete)** |
 
 ---
 

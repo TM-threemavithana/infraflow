@@ -283,8 +283,8 @@ InfraFlow combines schema-driven inspection with regex heuristics to sanitize ch
 ## 9. Finalized Production Architecture (G04.1.4)
 
 ### 9.1 Governance Architecture: Personal vs. Enterprise
-- **Current Personal Repositories**: Protected via repository-level rulesets ([.github/rulesets/main-ruleset.json](file:///home/tharuka/projects/infraflow/.github/rulesets/main-ruleset.json)) on `TM-threemavithana/infraflow` and `TM-threemavithana/infraflow-consumer-test`. Enforces PR reviews, stale review dismissals, strict branch up-to-date checks, force push blocks, branch deletion blocks, and mandatory status checks.
-- **CODEOWNERS Limitations**: [.github/CODEOWNERS](file:///home/tharuka/projects/infraflow/.github/CODEOWNERS) provides code ownership metadata and automated review routing. In a solo-maintainer environment (`required_approving_review_count: 0`, `require_code_owner_review: false`), CODEOWNERS does **not** enforce independent review or approval; independent approval requires another trusted maintainer.
+- **Current Personal Repositories**: Protected via repository-level rulesets ([.github/rulesets/main-ruleset.json](../../.github/rulesets/main-ruleset.json)) on `TM-threemavithana/infraflow` and `TM-threemavithana/infraflow-consumer-test`. Enforces PR reviews, stale review dismissals, strict branch up-to-date checks, force push blocks, branch deletion blocks, and mandatory status checks.
+- **CODEOWNERS Limitations**: [.github/CODEOWNERS](../../.github/CODEOWNERS) provides code ownership metadata and automated review routing. In a solo-maintainer environment (`required_approving_review_count: 0`, `require_code_owner_review: false`), CODEOWNERS does **not** enforce independent review or approval; independent approval requires another trusted maintainer.
 - **Enterprise Adoption Path**: Documented transition to organization-level rulesets and centrally controlled required workflows when deploying to GitHub Organizations with Team/Enterprise plans ($0 budget preserved; no plans purchased).
 
 ### 9.2 Attestation Permission Isolation (Job Separation)

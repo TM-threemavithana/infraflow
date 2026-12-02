@@ -2,688 +2,316 @@
 
 [![InfraFlow CI](https://github.com/TM-threemavithana/infraflow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TM-threemavithana/infraflow/actions/workflows/ci.yml)
 [![Fleet Observability](https://github.com/TM-threemavithana/infraflow/actions/workflows/fleet-observability.yml/badge.svg?branch=main)](https://github.com/TM-threemavithana/infraflow/actions/workflows/fleet-observability.yml)
-[![Coverage Snapshot](https://img.shields.io/badge/Coverage_(Stmt%2BBranch)-76.60%25_(Gate_%E2%89%A575%25)-brightgreen.svg)](#21-testing-and-verification)
+[![Coverage Snapshot](https://img.shields.io/badge/Coverage_(Stmt%2BBranch)-76.60%25_(Gate_%E2%89%A575%25)-brightgreen.svg)](#testing-and-verification)
 [![Python](https://img.shields.io/badge/Python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](pyproject.toml)
 [![Terraform](https://img.shields.io/badge/Terraform-%3E%3D1.6.0-844FBA.svg)](https://www.terraform.io)
 [![Release](https://img.shields.io/badge/Release-v0.8.0-blue.svg)](https://github.com/TM-threemavithana/infraflow/releases)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
----
+**InfraFlow** is an Internal Developer Platform (IDP) for security-governed, multi-cloud Terraform CI/CD delivery, compliance auditing, and multi-repository fleet upgrade orchestration—built to execute **100% locally and in CI with zero live cloud credentials and \$0.00 cloud expenditure**.
 
-## Table of Contents
-
-1. [Project Hero and Introduction](#1-project-hero-and-introduction)
-2. [What Is InfraFlow?](#2-what-is-infraflow)
-3. [The Problem InfraFlow Solves](#3-the-problem-infraflow-solves)
-4. [Core Design Principles](#4-core-design-principles)
-5. [Platform Architecture](#5-platform-architecture)
-6. [Architecture Diagram](#6-architecture-diagram)
-7. [Multi-Cloud Support](#7-multi-cloud-support)
-8. [AWS Adapter](#8-aws-adapter)
-9. [Azure Adapter](#9-azure-adapter)
-10. [GCP Adapter](#10-gcp-adapter)
-11. [Security Architecture](#11-security-architecture)
-12. [Terraform Delivery Lifecycle](#12-terraform-delivery-lifecycle)
-13. [Platform Engineering Capabilities](#13-platform-engineering-capabilities)
-14. [Operational Maturity — G09](#14-operational-maturity--g09)
-15. [Fleet Observability and Compliance](#15-fleet-observability-and-compliance)
-16. [Infrastructure Drift Detection](#16-infrastructure-drift-detection)
-17. [Automated Upgrade Campaigns](#17-automated-upgrade-campaigns)
-18. [Quick Start](#18-quick-start)
-19. [Local Development and Zero-Cost Validation](#19-local-development-and-zero-cost-validation)
-20. [Consumer Integration](#20-consumer-integration)
-21. [Testing and Verification](#21-testing-and-verification)
-22. [Repository Structure](#22-repository-structure)
-23. [Documentation and Evidence](#23-documentation-and-evidence)
-24. [Current Project Status](#24-current-project-status)
-25. [Limitations and Production Readiness](#25-limitations-and-production-readiness)
-26. [Roadmap](#26-roadmap)
-27. [Contributing](#27-contributing)
-28. [License](#28-license)
+[Overview](#executive-overview) · [Architecture](#architecture-overview) · [Adapters](#multi-cloud-adapters-aws-azure-gcp) · [Security](#security-architecture) · [Quick Start](#quick-start-and-local-demonstration) · [Verification](#testing-and-verification) · [Portfolio Docs](docs/portfolio/PROJECT-CASE-STUDY.md) · [Limitations](#limitations-and-production-readiness-boundaries)
 
 ---
 
-## 1. Project Hero and Introduction
+## Executive Overview
 
-**InfraFlow** is a reusable, security-governed, multi-cloud Terraform infrastructure delivery platform designed for enterprise engineering organizations. 
+Instead of allowing individual application and platform repositories to author ad-hoc Terraform pipelines with inconsistent security checks and static cloud credentials, InfraFlow centralizes delivery governance into **reusable GitHub Actions workflows** paired with a modular **Python CLI (`infraflow`)** and **OPA/Conftest policy gates**.
 
-Instead of requiring individual product teams to author, maintain, and secure their own fragmented Terraform CI/CD pipelines, InfraFlow provides standardized, centralized reusable workflows (`workflow_call`). These workflows enforce cryptographic plan protection, multi-cloud workload identity federation, static security scanning, Policy-as-Code governance, fleet observability, continuous state drift simulation, and staged rollout campaigns with zero cloud spending ($0.00).
-
-```text
-+----------------------------------------------------------------------------------------------------+
-|                                    INFRAFLOW PLATFORM CAPABILITIES                                 |
-+------------------------------------+----------------------------------+----------------------------+
-| Multi-Cloud Reusable Workflows     | Cryptographic Plan Attestation   | Fleet Observability & Bus  |
-| AWS / Azure / GCP Adapters         | Envelope Encryption (KMS)        | 5-Pillar Compliance Engine |
-| Open Policy Agent (213 Rego Tests) | Replay & Lineage Guards          | 6-Category Drift Simulator |
-| Zero Cloud Spend ($0.00 Local CI)  | Blast Radius Circuit-Breakers    | Staged Upgrade Campaigns   |
-+------------------------------------+----------------------------------+----------------------------+
-```
-
----
-
-## 2. What Is InfraFlow?
-
-InfraFlow is an **Internal Developer Platform (IDP)** component that decouples infrastructure delivery governance from individual application and infrastructure code repositories.
-
-In an InfraFlow-governed organization:
-- **Platform Engineers** maintain hardened, supply-chain verified reusable GitHub Actions workflows, centralized Rego policies, compliance scoring engines, and upgrade campaign tooling in the central `infraflow` repository.
-- **Application & Infrastructure Teams** (consumers) consume standardized delivery pipelines by declaring a simple contract (`infraflow.config.yaml`) and calling InfraFlow's reusable workflows pinned to immutable 40-character commit SHAs.
-
----
-
-## 3. The Problem InfraFlow Solves
-
-Without a centralized infrastructure delivery platform, modern multi-cloud engineering fleets suffer from systematic operational and security failures:
-
-| Unmanaged Infrastructure CI/CD | InfraFlow Standardized Platform |
+| Dimension | What InfraFlow Delivers |
 |---|---|
-| **Pipeline Sprawl:** Every team invents bespoke GitHub Actions with varying quality and tooling. | **Centralized Reusable Workflows:** One verified, supply-chain audited pipeline standard across all clouds. |
-| **Static Secrets & Leaked Keys:** Long-lived cloud credentials stored as GitHub Actions secrets. | **Workload Identity Federation:** Pure OIDC federated authentication with zero static secrets. |
-| **Unprotected Terraform Plans:** Generated plans stored as unencrypted artifacts vulnerable to tampering. | **Cryptographic Attestation & Encryption:** SHA-256 hash chaining, envelope encryption, and atomic consumption. |
-| **Silent Configuration Drift:** Out-of-band resource mutations and shadow IT go undetected. | **Continuous State Drift Simulation:** 6-category multi-cloud drift detection without live API costs. |
-| **Chaotic Upgrades:** Platform version bumps break consumer pipelines without rollback paths. | **Staged Upgrade Campaigns:** Signed Schema v1.0 campaigns with Canary Gates and transactional rollback. |
-| **Prohibitive CI Costs:** Cloud testing requires live sandboxes and costly cloud resource provisioning. | **100% Cloud-Free Local CI:** Full validation suite executes locally with mock providers at $0.00 cost. |
-
----
-
-## 4. Core Design Principles
-
-1. **Zero Cloud Spending Invariant ($0.00)**: All workflows, adapters, test suites, and drift detection engines operate locally or in CI without live cloud credentials or cloud resource costs.
-2. **Read-Only Governance & Zero Destructive Remediation**: The platform detects, classifies, and reports policy violations and infrastructure drift without performing unapproved, automated cloud resource destruction.
-3. **Cryptographic Integrity & Supply Chain Immutability**: All external actions and platform references are pinned to immutable 40-character commit SHAs. Plans are attested with ECDSA P-256 digital signatures, and campaigns/governance reports are sealed with deterministic SHA-256 state integrity digests.
-4. **Least Privilege & Strict Isolation**: Workflows run with default `contents: read` permissions. Cloud OIDC credentials are never exposed across unprivileged stages.
-5. **Fail-Closed Defensive Architecture**: Missing contracts, tampered integrity digests or signatures, path traversal attempts, or Canary Gate breaches result in immediate execution halts.
-
----
-
-## 5. Platform Architecture
-
-InfraFlow organizes infrastructure delivery into four structured tiers:
-
-```text
-[Tier 1: Core CI/CD Engine]
-  reusable-tf-validate.yml  --> Format, syntax, linting, native testing (.tftest.hcl)
-  reusable-tf-security.yml  --> TFLint, Trivy misconfiguration scan, Zizmor CI audit
-  reusable-tf-plan.yml      --> Speculative plan, change analysis, OPA gate, cryptographic attestation
-  reusable-tf-apply.yml     --> Envelope encryption, lineage verification, atomic consumption, apply
-
-[Tier 2: Multi-Cloud Adapters]
-  reusable-tf-aws.yml       --> AWS IAM OIDC, S3 backend (SSE-KMS), DynamoDB locking
-  reusable-tf-gcp.yml       --> GCP WIF OIDC, GCS backend (UBLA), precondition locking
-  reusable-tf-azure.yml     --> Azure Entra ID WIF, Blob Storage backend (Azure AD auth), blob leases
-
-[Tier 3: Enterprise Governance & Multi-Repository Adoption]
-  reusable-tf-governance.yml--> Consumer contract verification, directory containment, OPA checks
-  config/fleet-manifest.yaml--> Authoritative multi-tenant fleet registry & platform target SHAs
-  plan-fleet-upgrade.py     --> Transactional upgrade planner, 15-vector drift audit, atomic rollback
-  audit-consumer-fleet.py   --> Out-of-band compliance auditor and remote branch protection checker
-
-[Tier 4: Operational Maturity & Verification (G09)]
-  emit-telemetry.py         --> RFC 5424 / Schema v1.0 telemetry with sensitive secret scrubbing
-  generate-compliance-dashboard.py --> Deterministic 5-pillar compliance scoring engine (JSON/MD/HTML)
-  simulate-drift.py         --> 6-category multi-cloud state drift simulator ($0.00 spend)
-  orchestrate-campaign.py   --> Schema v1.0 signed upgrade campaigns with fail-closed Canary Gates
-  verify-operational-maturity.py --> Unified operational verification engine & attestation sealer
-```
-
----
-
-## 6. Architecture Diagram
-
-```mermaid
-flowchart TD
-    subgraph Consumers["Independent Consumer Workloads"]
-        NetRepo["infraflow-consumer-networking\n(AWS / VPC & Security)"]
-        AppRepo["infraflow-consumer-application\n(Azure / App & Storage)"]
-        DataRepo["infraflow-consumer-data-platform\n(GCP / Storage & Analytics)"]
-    end
-
-    subgraph PlatformCore["InfraFlow Platform Core (Reusable Workflows)"]
-        GovGate["Tier 3: Governance Gate\n(reusable-tf-governance.yml)"]
-        ValSec["Tier 1: Validate & Security\n(validate.yml + security.yml)"]
-        
-        subgraph CloudAdapters["Tier 2: Multi-Cloud Adapters"]
-            AWSAdapter["AWS Adapter\n(reusable-tf-aws.yml)\nOIDC + S3/DynamoDB"]
-            AzureAdapter["Azure Adapter\n(reusable-tf-azure.yml)\nEntra ID + Blob Auth"]
-            GCPAdapter["GCP Adapter\n(reusable-tf-gcp.yml)\nWIF + GCS/Preconditions"]
-        end
-
-        PlanEngine["Tier 1: Speculative Plan Engine\n(reusable-tf-plan.yml)"]
-        ApplyEngine["Tier 1: Protected Apply Engine\n(reusable-tf-apply.yml)"]
-    end
-
-    subgraph SecurityAttestation["Security, Lineage & Cryptography"]
-        OPAPolicies["OPA / Conftest Policies\n(213 Rego Unit Tests)"]
-        PlanAttest["Plan Integrity Attestation\n(verify-plan-integrity.py)"]
-        KMSEnvelope["Envelope Encryption\n(kms-envelope.py)"]
-        LineageReplay["Lifecycle & Replay Guard\n(verify-plan-lifecycle.py)"]
-        BlastRadius["Blast Radius Guard\n(assess-destruction.py)"]
-    end
-
-    subgraph OperationalMaturity["Tier 4: Operational Maturity Engine (G09)"]
-        TelemetryBus["Pillar 1: Structured Telemetry Bus\n(emit-telemetry.py)"]
-        ComplianceDash["Pillar 2: 5-Pillar Compliance Scoring\n(generate-compliance-dashboard.py)"]
-        DriftSim["Pillar 3: Multi-Cloud Drift Detection\n(simulate-drift.py)"]
-        CampaignOrch["Pillar 4: Staged Upgrade Campaigns\n(orchestrate-campaign.py)"]
-        UnifiedVerifier["Operational Maturity Verifier\n(verify-operational-maturity.py)"]
-    end
-
-    subgraph EvidenceOut["Governance & Attestation Outputs"]
-        JSONEv["Machine-Readable JSON Evidence"]
-        MDEv["Executive Step Summaries"]
-        HTMLEv["Offline Standalone Dashboard"]
-        SignedAttest["SHA-256 Attestation Signatures"]
-    end
-
-    Consumers --> GovGate
-    GovGate --> ValSec
-    ValSec --> CloudAdapters
-    CloudAdapters --> PlanEngine
-    PlanEngine --> OPAPolicies
-    PlanEngine --> PlanAttest
-    PlanEngine --> KMSEnvelope
-    PlanAttest --> LineageReplay
-    LineageReplay --> BlastRadius
-    BlastRadius --> ApplyEngine
-
-    PlanEngine -.-> TelemetryBus
-    CloudAdapters -.-> DriftSim
-    PlatformCore -.-> ComplianceDash
-    PlatformCore -.-> CampaignOrch
-
-    TelemetryBus --> UnifiedVerifier
-    ComplianceDash --> UnifiedVerifier
-    DriftSim --> UnifiedVerifier
-    CampaignOrch --> UnifiedVerifier
-
-    UnifiedVerifier --> EvidenceOut
-```
-
----
-
-## 7. Multi-Cloud Support
-
-InfraFlow provides first-class support for Amazon Web Services (AWS), Microsoft Azure, and Google Cloud Platform (GCP). The multi-cloud implementation details and testing boundaries are outlined below:
-
-| Feature / Dimension | Amazon Web Services (AWS) | Microsoft Azure | Google Cloud Platform (GCP) |
-|---|---|---|---|
-| **Reusable Workflow** | [`.github/workflows/reusable-tf-aws.yml`](.github/workflows/reusable-tf-aws.yml) | [`.github/workflows/reusable-tf-azure.yml`](.github/workflows/reusable-tf-azure.yml) | [`.github/workflows/reusable-tf-gcp.yml`](.github/workflows/reusable-tf-gcp.yml) |
-| **Authentication Model** | IAM OIDC Role Assumption | Entra ID Workload Identity Federation | Workload Identity Federation (WIF) |
-| **Token Exchange** | `aws-actions/configure-aws-credentials` | `azure/login` with Federated Credentials | `google-github-actions/auth` |
-| **Remote State Backend** | S3 (Bucket Level Access) | Azure Blob Storage (`azurerm`) | Google Cloud Storage (GCS) |
-| **Backend Encryption** | Server-Side Encryption (SSE-KMS / SSE-S3) | Blob Service Encryption (Customer-Managed / Platform) | Cloud KMS / Google-Managed Encryption |
-| **State Locking** | DynamoDB Table Partition Key (`LockID`) | Azure Blob Leases (Exclusive Lock) | GCS Object Preconditions (`x-goog-if-generation-match`) |
-| **Least Privilege Claims** | Audience: `sts.amazonaws.com`, Subject: Repo/Branch | Audience: `api://AzureADTokenExchange`, Subject: Repo/Branch | Audience: `//iam.googleapis.com/...`, Subject: Repo/Branch |
-| **Implementation Status** | Fully Implemented & Hardened (v0.6.0) | Fully Implemented & Hardened (v0.6.0) | Fully Implemented & Hardened (v0.6.0) |
-| **Simulation Scope** | Full cloud-free speculative planning, mock OIDC, Rego policies | Full cloud-free speculative planning, mock OIDC, Rego policies | Full cloud-free speculative planning, mock OIDC, Rego policies |
-| **Live Cloud Validation** | $0.00 cloud spend (cloud-free simulation only) | $0.00 cloud spend (cloud-free simulation only) | $0.00 cloud spend (cloud-free simulation only) |
+| **Engineering Problem Solved** | Eliminates CI/CD pipeline sprawl, long-lived cloud secrets in CI, unverified/tamperable Terraform plan files, silent multi-repo workflow drift, uncoordinated platform upgrades, and cloud-sandbox billing in CI. |
+| **Core Stack** | Python 3.10–3.12 (`pyyaml`, `cryptography`), Terraform `>= 1.6.0` (tested on `1.10.4` & `1.6.6`), OPA / Conftest, TFLint, Trivy, Actionlint, Zizmor, Gitleaks, SQLite, GitHub Actions `workflow_call` & Rulesets. |
+| **Key Security & SRE Capabilities** | 40-char SHA pinning; OIDC identity topologies (AWS/Azure/GCP); 213 Rego policy tests; Ed25519 + DSSE plan provenance; AES-256-GCM envelope encryption; SQLite replay ledger; single-host monotonic fencing (`LocalFSDriver`); semantic destruction blast-radius guards; canary-gated staged fleet upgrades & atomic rollback. |
+| **Verified Engineering Achievements** | **886 Python unit & adversarial tests** across Python 3.10–3.12 (**`76.60%` combined statement+branch coverage**, `>= 75%` fail-closed CI gate); **213 OPA/Conftest policy tests**; 4 hash-verified dependency lockfiles (`--require-hashes` + `pip-audit` + CycloneDX SBOM); active branch rulesets across platform + 3 upgraded consumer repositories; modular Phase 7 CLI architecture. |
 
 > [!NOTE]
-> **Cloud-Free Verification Disclosure**: To guarantee zero financial expenditure ($0.00) and zero credential exposure, cloud authentication, remote state locking, and resource provisioning are verified locally and in CI using native Terraform mock-provider configurations (`mock_provider`), static analysis, and simulated execution harnesses. Simulated verification does **not** equate to deployment into live, billable cloud tenant environments.
+> **Cloud-Free Portfolio Scope Disclosure**: InfraFlow validates multi-cloud adapters, OIDC claim topologies, remote backend policies, plan attestation, distributed local locking, and fleet upgrades using Terraform `mock_provider` harnesses, offline state fixtures, and ephemeral software cryptographic keys. It has **not** been deployed to live, billable AWS, Azure, or GCP production accounts. See [Limitations and Production Readiness Boundaries](#limitations-and-production-readiness-boundaries).
 
 ---
 
-## 8. AWS Adapter
+## Engineering Problem and Platform Solution
 
-The **AWS Adapter** ([`.github/workflows/reusable-tf-aws.yml`](.github/workflows/reusable-tf-aws.yml)) delivers standardized AWS infrastructure provisioning:
-- **OIDC Role Assumption**: Configures temporary STS security credentials without long-lived `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` secrets.
-- **S3 & DynamoDB Backend**: Validates backend security configurations (S3 Public Access Block, SSE-KMS encryption, versioning enabled, DynamoDB locking).
-- **Security Policies**: Rego policies verify IAM least-privilege, security group ingress rules, and S3 encryption mandates.
-
----
-
-## 9. Azure Adapter
-
-The **Azure Adapter** ([`.github/workflows/reusable-tf-azure.yml`](.github/workflows/reusable-tf-azure.yml)) provides hardened delivery for Azure resource topologies:
-- **Entra ID Workload Identity**: Uses GitHub Actions OIDC to authenticate against Azure Service Principals via federated identity credentials.
-- **Blob Storage Backend**: Mandates `use_azuread_auth = true`, TLS 1.2 minimum version, private endpoint isolation, and native blob lease locking.
-- **Security Policies**: Rego policies enforce Azure Storage account firewall rules, disable public blob access, and mandate HTTPS traffic.
+| Fragmented Multi-Repo CI/CD | InfraFlow Platform Architecture |
+|---|---|
+| Per-repository copies of brittle GitHub Actions Terraform YAML | Versioned, SHA-pinned **reusable `workflow_call` contracts** across validate, security, plan, apply, and cloud adapters |
+| Long-lived cloud keys stored as repository secrets | **OIDC workload identity federation** contracts for AWS IAM, Azure Entra ID, and GCP WIF (fail-closed if requested by untrusted PRs) |
+| Unverified binary plans passed from PR checks to `apply` | Canonical plan serialization sealed with **Ed25519 DSSE provenance**, **AES-256-GCM envelope encryption**, and **ACID SQLite replay protection** |
+| Substring or manual checks for accidental infrastructure deletion | **Semantic critical-resource OPA policies** plus structural blast-radius analysis requiring schema-validated authorization |
+| Silent workflow drift & uncoordinated multi-repo upgrades | Central [`config/fleet-manifest.yaml`](config/fleet-manifest.yaml), fail-closed fleet completeness discovery, **canary-gated upgrades**, and one-command rollback |
+| Machine-coupled scripts and fragmented Python helpers | Phase 7 **acyclic modular Python CLI (`infraflow`)** packaged cleanly via PEP 517/621 wheel & sdist |
 
 ---
 
-## 10. GCP Adapter
+## Architecture Overview
 
-The **GCP Adapter** ([`.github/workflows/reusable-tf-gcp.yml`](.github/workflows/reusable-tf-gcp.yml)) governs Google Cloud resource provisioning:
-- **Workload Identity Federation**: Exchanges GitHub OIDC tokens for Google Cloud Service Account access tokens.
-- **GCS State Backend**: Enforces Uniform Bucket-Level Access (UBLA), object versioning, KMS encryption, and object precondition concurrency locking.
-- **Security Policies**: Rego policies mandate IAM condition restraints, restrict public ingress, and block insecure compute configurations.
+InfraFlow separates platform governance from consumer infrastructure repositories across **four cohesive tiers**:
 
----
-
-## 11. Security Architecture
-
-InfraFlow embeds security directly into the deployment pipeline through defensive, layered controls:
-
-```text
-+----------------------------------------------------------------------------------------------------+
-|                                    DEFENSIVE SECURITY ARCHITECTURE                                 |
-+------------------------------------+----------------------------------+----------------------------+
-| 1. OIDC Federated Identity         | 5. Envelope Encryption (KMS)     | 9.  Path Traversal Guards  |
-| 2. Least Privilege Token Scoping   | 6. Replay & Lineage Tracking     | 10. Sensitive Secret Scrub |
-| 3. Policy as Code (213 Rego Tests) | 7. Blast Radius Circuit-Breaker  | 11. Canary Gate Isolation  |
-| 4. SHA-256 Plan Attestation        | 8. 40-Character Commit Pinning   | 12. Supply-Chain Auditing  |
-+------------------------------------+----------------------------------+----------------------------+
-```
-
-### Detailed Security Controls
-
-1. **OIDC Workload Identity Federation**: Eliminates long-lived cloud credentials across AWS, Azure, and GCP. Tokens are short-lived, ephemeral, and scoped to the repository and branch identity.
-2. **Strict Least Privilege**: Workflows run with default `contents: read` permissions. Token permissions are granted only to specific jobs requiring them.
-3. **Policy-as-Code (OPA / Rego)**: All generated Terraform execution plans are inspected by Conftest against 213 unit-tested Rego policies ([`policies/`](policies/)). Violations block execution pre-plan.
-4. **Terraform Plan Integrity & Attestation**: Speculative plans are serialized into canonical JSON and sealed with a cryptographic SHA-256 attestation digest ([`scripts/verify-plan-integrity.py`](scripts/verify-plan-integrity.py)). Any byte alteration triggers immediate failure.
-5. **Envelope Encryption & Key Management**: Generated plans are encrypted using AES-256-GCM envelope encryption with ephemeral or KMS-backed data keys ([`scripts/kms-envelope.py`](scripts/kms-envelope.py)).
-6. **Execution Lineage & Replay Guards**: Plans are bound to unique run IDs, Git commit SHAs, and timestamps ([`scripts/verify-plan-lifecycle.py`](scripts/verify-plan-lifecycle.py)), preventing replay attacks and out-of-order execution.
-7. **Destructive Operation Blast-Radius Safeguards**: Structural change analysis ([`scripts/assess-destruction.py`](scripts/assess-destruction.py)) detects resource deletions, replacements, and unlinked drops, requiring explicit multi-party approvals.
-8. **Supply Chain Pinning**: All GitHub Actions and reusable workflow references are pinned to full 40-character hexadecimal commit SHAs, verified by `zizmor` and `actionlint`.
-9. **Path Traversal & Symlink Defense**: All Python scripts enforce strict path containment checks (`os.path.islink`, `..` detection) to prevent directory escape attacks.
-10. **Automated Secret Scrubbing**: All emitted telemetry logs, drift reports, and compliance dashboards automatically redact AWS access keys, GitHub tokens, JWTs, and private keys.
-11. **Fail-Closed Canary Gating**: Upgrade campaigns isolate canary workloads; progressive rollouts are blocked if canaries are unverified.
-12. **Adversarial Regression Testing**: Over 200 adversarial test scenarios actively attempt to bypass gates, tamper with digests, and forge attestations.
-
----
-
-## 12. Terraform Delivery Lifecycle
-
-Every infrastructure change in an InfraFlow consumer follows four immutable stages:
+1. **Tier 1 — Provider-Neutral CI/CD Core**: Syntax/test validation ([`reusable-tf-validate.yml`](.github/workflows/reusable-tf-validate.yml)), DevSecOps static scanning ([`reusable-tf-security.yml`](.github/workflows/reusable-tf-security.yml)), speculative plan generation + OPA + attestation ([`reusable-tf-plan.yml`](.github/workflows/reusable-tf-plan.yml)), and lock-guarded protected apply ([`reusable-tf-apply.yml`](.github/workflows/reusable-tf-apply.yml)).
+2. **Tier 2 — Multi-Cloud Adapters**: AWS ([`reusable-tf-aws.yml`](.github/workflows/reusable-tf-aws.yml)), Azure ([`reusable-tf-azure.yml`](.github/workflows/reusable-tf-azure.yml)), and GCP ([`reusable-tf-gcp.yml`](.github/workflows/reusable-tf-gcp.yml)) workflows and provider-specific Rego policies.
+3. **Tier 3 — Enterprise Governance & Fleet Adoption**: Consumer contract gate ([`reusable-tf-governance.yml`](.github/workflows/reusable-tf-governance.yml)), authoritative [`config/fleet-manifest.yaml`](config/fleet-manifest.yaml), [`scripts/plan-fleet-upgrade.py`](scripts/plan-fleet-upgrade.py), [`scripts/audit-consumer-fleet.py`](scripts/audit-consumer-fleet.py), and [`infraflow`](infraflow/cli.py) scaffolding/registration.
+4. **Tier 4 — Operational Maturity & Verification (G09)**: Structured telemetry with secret scrubbing ([`scripts/emit-telemetry.py`](scripts/emit-telemetry.py)), 5-pillar compliance dashboard ([`scripts/generate-compliance-dashboard.py`](scripts/generate-compliance-dashboard.py)), 6-category state drift simulator ([`scripts/simulate-drift.py`](scripts/simulate-drift.py)), signed upgrade campaigns ([`scripts/orchestrate-campaign.py`](scripts/orchestrate-campaign.py)), and unified operational verifier ([`scripts/verify-operational-maturity.py`](scripts/verify-operational-maturity.py)).
 
 ```mermaid
-sequenceDiagram
-    autonumber
-    participant Dev as Developer / PR
-    participant Core as Tier 1: Core CI/CD
-    participant Gate as DevSecOps & OPA
-    participant Attest as Attestation & KMS
-    participant Apply as Protected Apply
+flowchart LR
+    subgraph Consumers["Consumer Repositories (Independent Repos)"]
+        Net["infraflow-consumer-networking\n(AWS · Canary)"]
+        App["infraflow-consumer-application\n(Azure · Progressive)"]
+        Data["infraflow-consumer-data-platform\n(GCP · Progressive)"]
+    end
 
-    Dev->>Core: Open PR with Terraform changes
-    Core->>Core: Format, Lint & Native Test (.tftest.hcl)
-    Core->>Gate: Run Static Scanners (TFLint, Trivy, Zizmor)
-    Gate-->>Core: Security Gates PASS
-    Core->>Gate: Generate Speculative Plan (-lock=false)
-    Gate->>Gate: Evaluate 213 OPA / Rego Policies
-    Gate-->>Core: Policy Compliance PASS
-    Core->>Attest: Compute SHA-256 Plan Digest & Seal Envelope
-    Attest-->>Dev: Post PR Review Summary & Attestation Evidence
-    Dev->>Apply: Merge to Main (Authorized Release)
-    Apply->>Attest: Verify Lineage, Replay Guard & Attestation Sig
-    Attest-->>Apply: Attestation Verified
-    Apply->>Apply: Atomic Decryption & Execute Terraform Apply
+    subgraph Platform["InfraFlow Central Platform (TM-threemavithana/infraflow)"]
+        Gov["Governance & Contract Gate\nreusable-tf-governance.yml"]
+        Core["Validate · Security · Plan · Apply\nreusable-tf-{validate,security,plan,apply}.yml"]
+        Adapters["Cloud Adapters\nreusable-tf-{aws,azure,gcp}.yml"]
+        Security["OPA (213 tests) · Ed25519 DSSE · AES-GCM · SQLite Replay · LocalFS Lock"]
+        Maturity["CLI & Fleet Ops (infraflow · fleet-manifest.yaml · Compliance & Maturity Gates)"]
+    end
+
+    subgraph ValidationScope["Execution Boundary ($0.00 Cloud Spend)"]
+        Offline["Terraform mock_provider · Fixture State Snapshots · LocalFS Posix Locks"]
+    end
+
+    Net & App & Data -->|"workflow_call @40-char SHA\n(contents: read)"| Gov
+    Gov --> Core --> Adapters --> Security
+    Maturity -->|"Audits · Upgrades · Dashboards\n(Fail-Closed Completeness)"| Consumers
+    Adapters -.->|"Cloud-free speculative validation"| Offline
 ```
 
----
-
-## 13. Platform Engineering Capabilities
-
-InfraFlow provides built-in enterprise platform engineering primitives:
-- **Standardized Consumer Contracts ([`infraflow.config.yaml`](templates/consumer-repository/infraflow.config.yaml))**: Declarative contract defining consumer identity, owner team, cloud provider, and environment configurations.
-- **Central Fleet Manifest ([`config/fleet-manifest.yaml`](config/fleet-manifest.yaml))**: Authoritative registry tracking all consumer repositories, platform release SHAs, rollback baselines, and deployment targets.
-- **Transactional Fleet Upgrades ([`scripts/plan-fleet-upgrade.py`](scripts/plan-fleet-upgrade.py))**: Atomic, multi-repository upgrade planner with automated compensating rollback upon failure.
-- **Continuous Fleet Governance ([`scripts/audit-consumer-fleet.py`](scripts/audit-consumer-fleet.py))**: Out-of-band auditor validating remote GitHub branch protection and workflow pin compliance.
+**Detailed Architecture Diagram Suite**: View all six editable system diagrams in [`docs/architecture/DIAGRAMS.md`](docs/architecture/DIAGRAMS.md) (Platform Topology, CI/CD Reusable Workflow Lifecycle, Multi-Cloud Adapters, Security & Approval Lifecycle, Fleet Upgrade & Rollback, and Phase 7 Modular Python Package DAG).
 
 ---
 
-## 14. Operational Maturity — G09
+## Multi-Cloud Adapters (AWS, Azure, GCP)
 
-Phase G09 elevates InfraFlow from a delivery pipeline into an **Enterprise Operational Maturity Engine** structured across four foundational pillars:
+| Capability | AWS Adapter | Azure Adapter | GCP Adapter |
+|---|---|---|---|
+| **Reusable Workflow** | [`reusable-tf-aws.yml`](.github/workflows/reusable-tf-aws.yml) | [`reusable-tf-azure.yml`](.github/workflows/reusable-tf-azure.yml) | [`reusable-tf-gcp.yml`](.github/workflows/reusable-tf-gcp.yml) |
+| **Federated Auth Topology** | IAM OIDC (`sts.amazonaws.com`) | Entra ID WIF (`api://AzureADTokenExchange`) | Workload Identity Federation (`iam.googleapis.com`) |
+| **State Backend Contract** | S3 (SSE-KMS/SSE-S3, versioning) + DynamoDB `LockID` | Azure Blob (`use_azuread_auth = true`, TLS 1.2) + Blob Leases | GCS (UBLA, KMS/GMEK, versioning) + Object Preconditions |
+| **OPA Rego Namespaces** | [`policies/aws/`](policies/aws/) (`iam_oidc`, `s3`, `network`) | [`policies/azure/`](policies/azure/) (`entra_oidc`, `storage`, `storage_backend`) | [`policies/gcp/`](policies/gcp/) (`wif_oidc`, `storage`, `storage_backend`) |
+| **Reference Example & Tests** | [`examples/aws-reference-module/`](examples/aws-reference-module/) | [`examples/azure-reference-module/`](examples/azure-reference-module/) | [`examples/gcp-reference-module/`](examples/gcp-reference-module/) |
+| **Adapter Guide** | [`docs/adapters/aws-adapter-guide.md`](docs/adapters/aws-adapter-guide.md) | [`docs/adapters/azure-adapter-guide.md`](docs/adapters/azure-adapter-guide.md) | [`docs/adapters/gcp-adapter-guide.md`](docs/adapters/gcp-adapter-guide.md) |
 
-```text
-+----------------------------------------------------------------------------------------------------+
-|                                    PHASE G09 OPERATIONAL MATURITY                                  |
-+----------------------------------+----------------------------------+------------------------------+
-| Pillar 1: Fleet Observability    | Pillar 2: Central Compliance     | Pillar 3: Multi-Cloud Drift  |
-| - RFC 5424 / Schema v1.0         | - 5-Pillar Scoring Framework     | - Continuous State Simulator |
-| - OpenTelemetry Event Bus        | - Multi-Tenant Aggregation       | - 6-Category Classification  |
-| - Automated Secret Scrubbing     | - Offline HTML Reporting         | - Read-Only Safety Invariant |
-+----------------------------------+----------------------------------+------------------------------+
-| Pillar 4: Upgrade Campaigns      | G09.4: Unified Verifier Engine   | Enterprise Attestation       |
-| - Schema v1.0 Signed Campaigns   | - Consolidates Pillars 1 - 4     | - Deterministic SHA-256 Sig  |
-| - Fail-Closed Canary Gating      | - Threshold Enforcement          | - Anti-Tampering Protection  |
-| - Transactional Rollback         | - Critical Drift Circuit-Breaker | - Zero Cloud Spend ($0.00)   |
-+----------------------------------+----------------------------------+------------------------------+
-```
+All three adapters block live OIDC credential requests on untrusted pull requests (`SEC-02`) and validate resource and backend contracts offline using `mock_provider` blocks at \$0.00 cost. Deep comparison: [`docs/architecture/ADAPTERS.md`](docs/architecture/ADAPTERS.md).
 
 ---
 
-## 15. Fleet Observability and Compliance
+## Security Architecture
 
-- **Structured Telemetry ([`scripts/emit-telemetry.py`](scripts/emit-telemetry.py))**: Streams OpenTelemetry/RFC 5424-compatible structured events (`event_digest` verified) across CI/CD jobs.
-- **Automated Credential Redaction**: Recursively scrubs AWS keys, GitHub tokens, bearer tokens, JWTs, and private keys prior to log serialization.
-- **5-Pillar Compliance Dashboard ([`scripts/generate-compliance-dashboard.py`](scripts/generate-compliance-dashboard.py))**: Evaluates each consumer across:
-  1. Contract Validity & Schema Conformance (20%)
-  2. Supply Chain Immutability (40-char SHA Pinning) (20%)
-  3. Mandatory DevSecOps Security Scanners (20%)
-  4. Permission Boundary & Least Privilege (20%)
-  5. Configuration & Version Drift Integrity (20%)
-- **Multi-Format Export**: Generates machine-readable JSON, GitHub Actions Step Summaries, and standalone offline HTML dashboards.
+InfraFlow layers preventative, cryptographic, and fail-closed controls across both platform and consumer pipelines:
 
----
+1. **Supply Chain Immutability & Dependency Reproducibility**: Every GitHub Action and consumer workflow reference pins a 40-character hexadecimal commit SHA (audited by `actionlint` and `zizmor`). Python dependencies compile via `pip-compile --generate-hashes` across [`requirements/`](requirements/) (`runtime.txt`, `dev.txt`, `build.txt`, `lock.txt`), install with `--require-hashes`, pass `pip-audit --strict`, and generate a CycloneDX SBOM in CI.
+2. **Secret Defense & Redaction**: [`infraflow/scanner.py`](infraflow/scanner.py) / [`scripts/scan-secrets.py`](scripts/scan-secrets.py) block hardcoded cloud keys, tokens, and private key blocks prior to planning, while `SecretSanitizer` scrubs credentials from CLI outputs, telemetry, and dashboards. `gitleaks` scans repository history continuously.
+3. **Policy-as-Code & Semantic Destruction Guards**: `213` OPA/Rego tests validate AWS/Azure/GCP resource security, backend hardening, naming/tagging, and critical resource deletion/replacement blocking requiring signed `infraflow-destruction-confirmation-v1` payloads (`policies/common/critical_resources.rego` + [`scripts/assess-destruction.py`](scripts/assess-destruction.py)).
+4. **Plan Provenance, Envelope Encryption & Replay Protection**: [`scripts/verify-plan-integrity.py`](scripts/verify-plan-integrity.py) signs plan digests with Ed25519 inside in-toto DSSE envelopes; [`scripts/kms-envelope.py`](scripts/kms-envelope.py) provides AES-256-GCM envelope encryption; [`scripts/verify-plan-lifecycle.py`](scripts/verify-plan-lifecycle.py) binds execution to monotonic fencing tokens inside an ACID SQLite replay ledger.
+5. **Distributed Concurrency & Containment**: [`infraflow/locking.py`](infraflow/locking.py) enforces `fcntl.flock` mutual exclusion and durable high-water-mark fencing on a single host (`LocalFSDriver`). `PathValidator` rejects symlinks and `..` path traversal (exit code `2`).
 
-## 16. Infrastructure Drift Detection
-
-The **Drift Detection Engine** ([`scripts/simulate-drift.py`](scripts/simulate-drift.py)) continuously audits infrastructure state snapshots against expected Terraform definitions:
-- **6 Deterministic Categories**: `NO_DRIFT`, `ATTRIBUTE_DRIFT`, `UNTRACKED_RESOURCE` (Shadow IT), `RESOURCE_DELETED` (Remote Deletions), `UNKNOWN_RESOURCE`, and `STATE_INCONSISTENCY`.
-- **Multi-Cloud Normalization**: Maps AWS, Azure, and GCP state schemas into a unified comparison model.
-- **Critical Drift Governance Circuit-Breaker**: Critical security attribute drift (e.g. unencrypted storage, public bucket permissions) halts deployment pipelines immediately.
-- **Strict Read-Only Guarantee**: Zero automatic or destructive cloud remediation. Drift is reported for engineering review, never mutated without human oversight.
+Full security references: [`docs/security/security-architecture.md`](docs/security/security-architecture.md), [`docs/security/threat-model.md`](docs/security/threat-model.md), and [`docs/security/G10-CONSUMER-SECURITY.md`](docs/security/G10-CONSUMER-SECURITY.md).
 
 ---
 
-## 17. Automated Upgrade Campaigns
+## CI/CD, Fleet Governance, and Rollback Lifecycle
 
-The **Campaign Orchestrator** ([`scripts/orchestrate-campaign.py`](scripts/orchestrate-campaign.py)) manages fleet-wide platform version transitions:
-- **Schema v1.0 State Integrity**: Every campaign is sealed with a deterministic SHA-256 integrity digest calculated over canonical state. Tampered files are rejected.
-- **7-Stage Lifecycle Machine**: `PLANNED` -> `CANARY_IN_PROGRESS` -> `CANARY_VERIFIED` -> `PROGRESSIVE_IN_PROGRESS` -> `COMPLETED` / `ROLLED_BACK`.
-- **Canary Gate Invariant**: Progressive rollout is strictly blocked if designated canary workloads are `PENDING`, `RUNNING`, or `FAILED`.
-- **Simulated Pull Requests**: Generates deterministic simulated PR branches, numbers, and Markdown review summaries with $0.00 cloud spend.
-- **Automated Rollback Engine**: Restores registered `rollback_sha` references if verification thresholds are violated.
+- **Multi-Repository Governance**: Consumer repositories (`infraflow-consumer-networking`, `infraflow-consumer-application`, `infraflow-consumer-data-platform`) currently track approved target SHA `77484547406bee062a58ab7a6c18b07d0ed45379` (with verified rollback baseline `be51718f06a2662099500a710e93e6e8201b4f1c`) in [`config/fleet-manifest.yaml`](config/fleet-manifest.yaml). Platform and all 3 consumer `main` branches enforce GitHub Rulesets (zero bypass actors).
+- **Canary-First Upgrades & Atomic Rollback**: `infraflow upgrade` and [`scripts/orchestrate-campaign.py`](scripts/orchestrate-campaign.py) enforce `CANARY` validation (networking/AWS) before `PROGRESSIVE` rollout (application/Azure and data-platform/GCP) and restore `rollback_sha` cleanly if any gate fails.
+- **Fail-Closed Completeness Across All Fleet Tools**: Audit, planning, campaign orchestration, compliance dashboard (`generate-compliance-dashboard.py`), and operational maturity (`verify-operational-maturity.py`) enforce uniform directory layouts across an authoritative `--fleet-root` / `INFRAFLOW_FLEET_ROOT` (never silently substituting test fixtures) and fail non-zero when registered consumers are missing—even when compliance threshold enforcement is set to `0.0`. Complete fleets with `--enforce-threshold 0.0` in the dashboard continue to produce informational JSON/Markdown/HTML posture reports without failing solely on score.
+
+See [`docs/adoption/FLEET-UPGRADE-RUNBOOK.md`](docs/adoption/FLEET-UPGRADE-RUNBOOK.md) and [`docs/operations/G09-UPGRADE-CAMPAIGNS.md`](docs/operations/G09-UPGRADE-CAMPAIGNS.md).
 
 ---
 
-## 18. Quick Start
+## Quick Start and Local Demonstration
 
 ### Prerequisites
-- Python 3.10+ (Standard library runtime)
-- Terraform 1.6.0+ (1.10+ recommended)
-- `conftest` (OPA policy engine)
+- **Required for Python CLI & unit tests**: Python `3.10+` (`3.12` recommended), `pip` / `venv`, and hash-pinned runtime packages (`pyyaml`, `cryptography`, `pycparser`, `typing-extensions` from [`requirements/runtime.txt`](requirements/runtime.txt)).
+- **Optional binaries for full local IaC / CI security gates** (checked by `infraflow doctor`): `terraform` (`>= 1.6.0`), `conftest` / `opa`, `tflint`, `trivy`, `actionlint`, `zizmor`, and `gitleaks`. Missing optional binaries produce clear `WARN`/`FAIL` diagnostics without crashing CLI help or config commands.
 
-### 1. Clone the Platform Repository
+### 1. Clone and Install in an Isolated Virtual Environment
+
 ```bash
 git clone https://github.com/TM-threemavithana/infraflow.git
 cd infraflow
-```
 
-### 2. Install the Unified Platform CLI
-```bash
-# Install in editable mode for local development
-pip install -e .
+python3 -m venv .venv
+source .venv/bin/activate
 
-# Verify installation & run platform health diagnostics
+# Reproducible runtime install using hash-verified lockfile, then editable CLI
+python3 -m pip install --require-hashes -r requirements/runtime.txt
+python3 -m pip install --no-deps --no-build-isolation -e .
+
 infraflow --version
 infraflow doctor
 ```
 
-### 3. Run Everyday Operations via `infraflow`
+### 2. Run the Offline Core CLI Workflow (\$0.00 Cloud Spend)
+
 ```bash
-# Scaffold a new consumer repository (G10.2)
-infraflow init --name my-app --adapter aws --env dev -o ./my-app
+# 1. Scaffold a new cloud-free consumer project (cleanup /tmp/demo-app afterward)
+infraflow init --name demo-app --adapter aws --env dev -o /tmp/demo-app
 
-# Validate consumer repository configuration
-infraflow validate --config ./my-app/infraflow.config.yaml
+# 2. Validate consumer config + workflow pinning contract (17 checks)
+infraflow validate --config /tmp/demo-app/infraflow.config.yaml
 
-# Preview and register consumer in central fleet manifest
-infraflow register --config ./my-app/infraflow.config.yaml --dry-run
-infraflow register --config ./my-app/infraflow.config.yaml
+# 3. Demonstrate OPA policy rejection on an intentionally insecure AWS S3 fixture
+infraflow validate \
+  --policy-file policies/aws/s3.rego \
+  --input-file fixtures/security/policies/invalid-aws/main.tf \
+  --namespace aws.s3
 
-# Continuous state drift detection simulation ($0.00 cloud spend)
+# 4. Run offline multi-cloud drift comparison (expected vs observed JSON snapshot)
 infraflow drift \
   -e fixtures/drift/aws/clean/expected.json \
   -o fixtures/drift/aws/clean/observed.json
 
-# Generate fleet upgrade campaign dry-run plan
-infraflow upgrade -m config/fleet-manifest.yaml --plan
+# 5. Preview staged fleet upgrade plan using bundled fixtures and inspect local lock state
+infraflow upgrade -m config/fleet-manifest.yaml --fleet-root fixtures/consumers --plan
+infraflow lock inspect aws:networking:dev --lock-dir /tmp/demo-locks
+
+# 6. Generate 5-pillar compliance dashboard & run 4-pillar operational maturity verification
+python3 scripts/generate-compliance-dashboard.py \
+  --manifest config/fleet-manifest.yaml \
+  --fleet-root fixtures/consumers \
+  --enforce-threshold 90.0
+python3 scripts/verify-operational-maturity.py \
+  --manifest config/fleet-manifest.yaml \
+  --fleet-root fixtures/consumers \
+  --enforce-threshold 90.0
 ```
 
-### 4. Run Local Quality Verification Suite
-```bash
-# Execute full quality gate suite
-./scripts/validate-local.sh
-```
+Looking for a guided 5–7 minute technical interview demonstration with exact expected outputs? Follow [`docs/portfolio/DEMO-WALKTHROUGH.md`](docs/portfolio/DEMO-WALKTHROUGH.md) and [`docs/usage/CONSUMER-ONBOARDING.md`](docs/usage/CONSUMER-ONBOARDING.md).
 
 ---
 
-## 19. Local Development and Zero-Cost Validation
+## Testing and Verification
 
-InfraFlow is engineered from first principles to be 100% testable on local developer workstations and in standard GitHub Actions runners with **zero cloud billing**:
+Every pull request and `main` commit passes fail-closed CI checks (`InfraFlow Required Quality Gate` and `Fleet Observability & Compliance Gate`):
+
+| Test Harness / Gate | Measured CI Evidence | Scope & Enforcement | Status |
+|---|---|---|---|
+| **Python Unit & Adversarial Suite** | **886 Tests** (Python `3.10`, `3.11`, `3.12`) | Provenance signatures, envelope encryption, secret scanning, semantic destruction, `LocalFSDriver` multiprocessing locks, plan lifecycle replay ledger, packaging, CLI DAG modularization, fleet completeness & fail-closed gates | **PASS (0 skips / 0 errors)** |
+| **Python Combined Coverage Gate** | **76.60% Combined** (`79.97%` Stmts / `68.41%` Branches) | `coverage.py` over `infraflow/` and `scripts/` across `9,411` statements and `3,872` branches (omitting `tests/*` & helper runner); enforced **`>= 75.00%`** on Python 3.12 CI | **PASS (Gate `>= 75.00%`)** |
+| **OPA / Conftest Policy Suite** | **213 Tests** | AWS/Azure/GCP resource security, backend encryption/locking, naming/tags, critical-resource deletion & replacement blocking | **PASS (213/213)** |
+| **Standalone Packaging Matrix** | **46 Packaging Tests** (`3.10`, `3.11`, `3.12`) | Offline `build` wheel & sdist contents, isolated venv install (runtime-only deps), outside-repo `infraflow` CLI execution | **PASS** |
+| **Supply Chain, Workflows & Secrets** | **Clean** | `./scripts/lock-dependencies.sh --check`, `pip-audit --strict` (all 4 lockfiles), CycloneDX SBOM, `actionlint`, `zizmor`, `gitleaks` | **PASS (0 CVEs / 0 leaks)** |
+| **Terraform Module Validation** | **5 Example Suites** | `terraform init -backend=false`, `terraform validate`, native `terraform test` across [`examples/`](examples/) | **PASS** |
+
+<details>
+<summary>Reproduce full test, coverage, policy, packaging, and audit checks locally</summary>
 
 ```bash
-# Run Python unit and adversarial tests with precision accounting and >= 75.0% coverage gate
+# Install dev & lock tooling from hash-verified lockfiles inside your venv
+python3 -m pip install --require-hashes -r requirements/dev.txt -r requirements/build.txt -r requirements/lock.txt
+python3 -m pip install --no-deps --no-build-isolation -e .
+
+# 1. Precision Python test suite with fail-closed 0-skip accounting and >= 75.0% combined coverage
 python3 scripts/run-python-tests.py --tests-dir tests --reports-dir reports --coverage --min-coverage 75.0
 
-# Or run unittest discovery directly without coverage reporting
-python3 -m unittest discover -s tests -p 'test_*.py'
+# 2. Standalone packaging & distribution verification
+python3 -m unittest -v tests/test_standalone_packaging.py
 
-# Verify dependency lockfiles against hash-pinned inputs
+# 3. OPA / Rego unit tests (both opa and conftest verify 213 tests)
+opa test policies/
+conftest verify --policy policies/
+
+# 4. Dependency lockfile freshness & vulnerability audits
 ./scripts/lock-dependencies.sh --check
+pip-audit -r requirements/runtime.txt --strict --disable-pip
 
-# Run 213 OPA / Rego policy unit tests
-conftest verify --policy policies
-
-# Run CI/CD workflow security linters
+# 5. Workflow linting, workflow security, and secret history audit
 actionlint
 zizmor -c .zizmor.yml --min-severity medium .github/workflows
+gitleaks detect --source . --verbose
 ```
 
----
-
-## 20. Consumer Integration
-
-To onboard an independent repository to InfraFlow:
-
-### 1. Add `infraflow.config.yaml` to Consumer Root
-```yaml
-version: "1.0"
-consumer_id: "consumer-application"
-team: "platform-apps"
-workload_type: "application"
-adapter: "azure"
-governance:
-  enforce_mandatory_scanners: true
-  fail_on_destructive: false
-  allowed_environments:
-    - dev
-    - staging
-    - prod
-```
-
-### 2. Invoke InfraFlow Reusable Workflow in `.github/workflows/infraflow-plan.yml`
-```yaml
-name: InfraFlow Delivery Pipeline
-
-on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
-
-permissions:
-  contents: read
-  pull-requests: write
-  id-token: write
-
-jobs:
-  delivery:
-    uses: TM-threemavithana/infraflow/.github/workflows/reusable-tf-plan.yml@be51718f06a2662099500a710e93e6e8201b4f1c
-    with:
-      terraform-version: "1.10.4"
-      working-directory: "terraform"
-      adapter: "azure"
-```
-
----
-
-## 21. Testing and Verification
-
-InfraFlow maintains an extensive automated test suite covering functional, security, and adversarial vectors:
-
-| Test Harness / Suite | Measured Evidence | Scope & Enforcement | Status |
-|---|---|---|---|
-| **Python Unit & Adversarial Tests** | **886 Tests** | Cryptographic provenance & envelope encryption, secret scanning, semantic destruction, security integration assurance, distributed locking & multiprocessing concurrency, plan lifecycle state correctness, packaging reproducibility, coverage evidence consistency & negative checks, CLI modularization, fleet discovery consistency & portability | **PASS (0 skips / 0 errors)** |
-| **Python Coverage Gate (`coverage.py`)** | **76.60% Combined** (`79.97%` Stmts / `68.41%` Branches) | Measures `infraflow/` and `scripts/` across `9,411` statements and `3,872` branches (omitting `tests/*` and `scripts/run_azure_negative_tests.py`); enforced fail-closed at **`>= 75.00%`** combined coverage on Python 3.12 CI | **PASS (Gate `>= 75.00%`)** |
-| **OPA / Rego Conftest Suite** | **213 Tests** | Terraform security policies, tag compliance, encryption mandates, network isolation, semantic critical resource destruction & replacement rules | **PASS (213/213)** |
-| **CI Workflow & Supply Chain Audits** | **Clean** (`actionlint`, `zizmor`, `pip-audit`) | Zero workflow lint/security findings, strict commit SHA pinning, hash-verified lockfiles (`--require-hashes`), zero known dependency CVEs | **PASS** |
-| **Secret Scanning (`SecretScanner` & `gitleaks`)** | **0 Leaks** | Mandatory consumer secret scanner & complete repository commit history clean | **PASS** |
+</details>
 
 > [!NOTE]
-> **Coverage Snapshot & Instrumentation Boundaries**: The coverage badge in the header records the verified CI snapshot (`76.60%` combined statement + branch coverage) paired with the active CI gate (`>= 75.00%` in [`.github/workflows/ci.yml`](.github/workflows/ci.yml)); live CI pass/fail status is provided by the `InfraFlow CI` and `Fleet Observability` workflow badges. Multi-process and subprocess invocations running `scripts/*.py` within the dev test environment are captured via `COVERAGE_PROCESS_START`, whereas isolated wheel/sdist smoke tests run intentionally against `requirements/runtime.txt` without `coverage` installed (`coverage` is strictly a dev-only dependency in [`requirements/dev.in`](requirements/dev.in)). Local reproduction writes `reports/coverage.json`, `reports/coverage.xml`, and `reports/htmlcov/index.html`.
+> **Coverage Snapshot & Instrumentation Boundaries**: The README badge records the verified Python 3.12 CI snapshot (`76.60%` combined statement + branch coverage across `infraflow/` and `scripts/`, omitting `tests/*` and `scripts/run_azure_negative_tests.py`) paired with the CI threshold (`>= 75.00%` in [`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Subprocess invocations running `scripts/*.py` in the dev test environment are measured via `COVERAGE_PROCESS_START`, whereas isolated wheel/sdist tests install strictly runtime dependencies without `coverage`.
 
 ---
 
-## 22. Repository Structure
+## Repository Structure
 
 ```text
 .
 ├── .github/
-│   └── workflows/              # Standardized reusable delivery workflows
-│       ├── reusable-tf-validate.yml
-│       ├── reusable-tf-security.yml
-│       ├── reusable-tf-plan.yml
-│       ├── reusable-tf-apply.yml
-│       ├── reusable-tf-aws.yml
-│       ├── reusable-tf-azure.yml
-│       ├── reusable-tf-gcp.yml
-│       ├── reusable-tf-governance.yml
-│       └── fleet-observability.yml
+│   ├── rulesets/                  # Active repository ruleset export (main-ruleset.json)
+│   └── workflows/                 # CI, Fleet Observability, Core & Adapter reusable workflows
 ├── config/
-│   └── fleet-manifest.yaml     # Authoritative multi-tenant fleet registry
+│   └── fleet-manifest.yaml        # Authoritative multi-repo fleet registry & target SHAs
 ├── docs/
-│   ├── architecture/           # System architecture, milestones, requirements
-│   ├── security/               # Threat models, drift detection security specs
-│   ├── operations/             # Upgrade campaigns, operational verification guides
-│   ├── usage/                  # Unified CLI and developer operational guides
-│   └── evidence/               # Cryptographically signed milestone audit reports
-├── fixtures/
-│   ├── consumers/              # Reference multi-cloud consumer workloads
-│   └── drift/                  # Multi-cloud state drift fixtures (AWS, Azure, GCP)
-├── infraflow/                  # Canonical InfraFlow platform Python package
-│   ├── __init__.py             # Platform package metadata and version 0.8.0
-│   ├── py.typed                # PEP 561 typing compliance marker
-│   ├── cli.py                  # Canonical public CLI facade & argument dispatcher
-│   ├── commands.py             # CLI subcommand handlers (doctor, validate, drift, upgrade, init, register, lock)
-│   ├── constants.py            # Shared platform version and exit code constants
-│   ├── doctor.py               # 12-dimension non-destructive platform diagnostics engine
-│   ├── environment.py          # Portable path, binary, fleet, and script discovery helpers
-│   ├── locking.py              # Distributed state locking & concurrency engine (G10.4.2)
-│   ├── policy_enhancer.py      # OPA / Conftest policy violation models & error enrichment
-│   ├── registrar.py            # Atomic fleet manifest registration engine (G10.2)
-│   ├── sanitization.py         # Secret scrubbing & fail-closed path validation
-│   ├── scaffold.py             # Self-service consumer project scaffolding engine (G10.2)
-│   ├── scanner.py              # Mandatory consumer secret scanning engine (G10.3)
-│   └── terminal.py             # NO_COLOR / TTY-aware ANSI terminal styling helpers
-├── policies/
-│   ├── common/                 # Common OPA policies (plan, tag, critical resources)
-│   │   ├── critical_resources.rego # Semantic critical resource destruction policy (G10.3)
-│   │   └── critical_resources_test.rego
-│   └── rego/                   # OPA / Rego policy definitions & unit tests
-├── scripts/                    # Platform CLI utilities & verification engines
-│   ├── analyze-plan.py
-│   ├── assess-destruction.py
-│   ├── audit-consumer-fleet.py
-│   ├── emit-telemetry.py
-│   ├── generate-compliance-dashboard.py
-│   ├── infraflow-cli.py        # CLI backwards-compatible executable wrapper
-│   ├── kms-envelope.py
-│   ├── orchestrate-campaign.py
-│   ├── plan-fleet-upgrade.py
-│   ├── scan-secrets.py         # Standalone consumer secret scanner CLI (G10.3)
-│   ├── simulate-drift.py
-│   ├── validate-consumer.py
-│   ├── validate-local.sh
-│   ├── verify-operational-maturity.py
-│   ├── verify-plan-integrity.py
-│   └── verify-plan-lifecycle.py
-├── tests/                      # Dedicated Python unit & adversarial test suites
-│   ├── test_cli.py
-│   ├── test_critical_resources.py # Semantic destruction test suite (G10.3)
-│   ├── test_distributed_locking.py # Distributed locking adversarial test suite (G10.4.2)
-│   ├── test_drift_detection.py
-│   ├── test_g10_security_integration.py # Security integration assurance test suite (G10.3.1)
-│   ├── test_lifecycle_locking.py # Plan lifecycle lock authority integration test suite (G10.4.4)
-│   ├── test_lifecycle_state_correctness.py # Plan lifecycle state correctness & adversarial test suite (G10.5.1)
-│   ├── test_locking_concurrency_adversarial.py # Adversarial multiprocessing concurrency test suite (G10.4.3)
-│   ├── test_operational_maturity.py
-│   ├── test_scaffolding.py
-│   ├── test_secret_scanner.py   # Consumer secret scanner test suite (G10.3)
-│   ├── test_telemetry.py
-│   └── test_upgrade_campaigns.py
-├── pyproject.toml              # PEP 517 / 621 packaging and console entrypoint definition
-├── setup.py                    # Backwards-compatible packaging shim
-├── CONTRIBUTING.md             # Contribution guidelines & safety principles
-├── LICENSE                     # Apache License 2.0
-└── README.md                   # Platform landing page & documentation
+│   ├── adapters/                  # AWS, Azure, GCP adapter operational guides
+│   ├── adoption/                  # Governance enforcement, fleet upgrade runbook, versioning
+│   ├── architecture/              # 4-tier architecture, 6 Mermaid diagrams, Phase 7 & G10 specs
+│   ├── evidence/                  # Milestone G04–G10 engineering & audit evidence reports
+│   ├── operations/                # G09 upgrade campaigns & operational maturity guides
+│   ├── planning/                  # Plan approval model, trust isolation, verification reports
+│   ├── portfolio/                 # Demo walkthrough, project case study, interview & CV assets
+│   ├── security/                  # Threat models, plan lifecycle, encryption, destruction & scanner docs
+│   └── usage/                     # Unified CLI guide & self-service consumer onboarding tutorial
+├── examples/                      # 5 cloud-free Terraform validation modules & .tftest.hcl suites
+├── fixtures/                      # Consumer repository fixtures, drift snapshots, security fixtures
+├── infraflow/                     # Canonical Phase 7 modular Python CLI package (PEP 561 typed)
+│   ├── cli.py                     # Backward-compatible public facade & argparse dispatcher
+│   ├── commands.py                # Subcommand handlers (doctor, init, validate, drift, upgrade, register, lock)
+│   ├── constants.py               # Platform version, canonical repo ref, and exit codes
+│   ├── doctor.py                  # 12-dimension non-destructive platform diagnostics engine
+│   ├── environment.py             # Portable root, scripts, policies, binary & uniform fleet discovery
+│   ├── locking.py                 # Single-host LocalFSDriver POSIX flock & monotonic fencing engine
+│   ├── policy_enhancer.py         # OPA / Conftest violation enrichment & remediation formatter
+│   ├── registrar.py               # Atomic fleet manifest registration engine
+│   ├── resources/                 # Packaged scripts, policies, manifest, templates & build metadata
+│   ├── sanitization.py            # Recursive credential scrubbing & fail-closed path validator
+│   ├── scaffold.py                # Multi-cloud consumer repository scaffolding engine
+│   ├── scanner.py                 # Consumer secret defense & credential scanner
+│   └── terminal.py                # NO_COLOR / TTY-aware ANSI terminal formatting
+├── policies/                      # OPA/Rego policies & 213 unit tests (aws, azure, gcp, common, governance, trust)
+├── requirements/                  # Hash-locked build, runtime, dev & lock requirements + .in sources
+├── scripts/                       # Standalone CI verification, encryption, replay ledger & fleet scripts
+├── templates/                     # Consumer repository onboarding template files
+├── tests/                         # 886 Python unit, integration & adversarial regression tests
+├── CONTRIBUTING.md                # Contributor safety invariants & local gate instructions
+├── LICENSE                        # Apache License 2.0
+├── pyproject.toml                 # PEP 517/621 package metadata, console entrypoint & coverage config
+└── README.md                      # Platform landing page
 ```
 
 ---
 
-## 23. Documentation and Evidence
+## Documentation Navigation
 
-| Document | Category | Description |
-|---|---|---|
-| [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md) | Architecture | End-to-end platform design and tier breakdowns. |
-| [`docs/architecture/MILESTONES.md`](docs/architecture/MILESTONES.md) | Milestones | Authoritative acceptance criteria matrix across G01 through G10.3. |
-| [`docs/architecture/ADAPTERS.md`](docs/architecture/ADAPTERS.md) | Adapters | Detailed multi-cloud adapter specifications (AWS, Azure, GCP). |
-| [`docs/architecture/G10-CLI-ARCHITECTURE.md`](docs/architecture/G10-CLI-ARCHITECTURE.md) | Architecture | Unified platform CLI, diagnostic engine, packaging, and onboarding architecture. |
-| [`docs/architecture/PHASE7-MODULARIZATION-AND-PORTABILITY.md`](docs/architecture/PHASE7-MODULARIZATION-AND-PORTABILITY.md) | Architecture | Phase 7 CLI module boundaries, DAG constraints, large-module assessment, and portable environment resolution. |
-| [`docs/architecture/G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md`](docs/architecture/G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md) | Architecture | Distributed state locking, lease state machine, monotonic fencing, and multi-cloud driver contracts. |
-| [`docs/evidence/G10/G10-4-2-CORE-LOCKING-ENGINE.md`](docs/evidence/G10/G10-4-2-CORE-LOCKING-ENGINE.md) | Evidence | Core locking engine & LocalFS driver verification report (G10.4.2). |
-| [`docs/evidence/G10/G10-4-3-ADVERSARIAL-LOCKING-VALIDATION.md`](docs/evidence/G10/G10-4-3-ADVERSARIAL-LOCKING-VALIDATION.md) | Evidence | Locking integration, multiprocessing concurrency, and adversarial validation report (G10.4.3). |
-| [`docs/evidence/G10/G10-4-4-LIFECYCLE-INTEGRATION.md`](docs/evidence/G10/G10-4-4-LIFECYCLE-INTEGRATION.md) | Evidence | Plan lifecycle lock authority integration & independent cloud locking assessment report (G10.4.4). |
-| [`docs/usage/CLI-GUIDE.md`](docs/usage/CLI-GUIDE.md) | Operations | Developer guide covering all 6 CLI commands (`init`, `register`, `validate`, `doctor`, `drift`, `upgrade`). |
-| [`docs/usage/CONSUMER-ONBOARDING.md`](docs/usage/CONSUMER-ONBOARDING.md) | Onboarding | Comprehensive step-by-step consumer onboarding tutorial and security guardrails. |
-| [`docs/security/G10-CONSUMER-SECURITY.md`](docs/security/G10-CONSUMER-SECURITY.md) | Security | Consumer secret defense, regex rules, semantic destruction protection, and critical resource catalog. |
-| [`docs/architecture/G09-OPERATIONAL-MATURITY-ARCHITECTURE.md`](docs/architecture/G09-OPERATIONAL-MATURITY-ARCHITECTURE.md) | Architecture | 4-pillar operational maturity framework. |
-| [`docs/security/security-architecture.md`](docs/security/security-architecture.md) | Security | Cryptographic attestation, envelope encryption, and threat models. |
-| [`docs/security/G09-DRIFT-DETECTION.md`](docs/security/G09-DRIFT-DETECTION.md) | Security | Multi-cloud state drift classification and STRIDE mitigations. |
-| [`docs/operations/G09-UPGRADE-CAMPAIGNS.md`](docs/operations/G09-UPGRADE-CAMPAIGNS.md) | Operations | Upgrade campaign state machines and Canary Gate invariants. |
-| [`docs/operations/G09-OPERATIONAL-MATURITY-VERIFICATION.md`](docs/operations/G09-OPERATIONAL-MATURITY-VERIFICATION.md) | Operations | Operational maturity verification engine guide. |
-| [`docs/evidence/`](docs/evidence/) | Audit Evidence | Timestamped milestone evidence reports across all phases. |
+| Category | Key Documents |
+|---|---|
+| **Portfolio & Evaluation** | [`docs/portfolio/PROJECT-CASE-STUDY.md`](docs/portfolio/PROJECT-CASE-STUDY.md) · [`docs/portfolio/DEMO-WALKTHROUGH.md`](docs/portfolio/DEMO-WALKTHROUGH.md) · [`docs/portfolio/INTERVIEW-GUIDE.md`](docs/portfolio/INTERVIEW-GUIDE.md) · [`docs/portfolio/PORTFOLIO-SUMMARY.md`](docs/portfolio/PORTFOLIO-SUMMARY.md) |
+| **Architecture & Diagrams** | [`docs/architecture/DIAGRAMS.md`](docs/architecture/DIAGRAMS.md) · [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md) · [`docs/architecture/PHASE7-MODULARIZATION-AND-PORTABILITY.md`](docs/architecture/PHASE7-MODULARIZATION-AND-PORTABILITY.md) · [`docs/architecture/ADAPTERS.md`](docs/architecture/ADAPTERS.md) · [`docs/architecture/G10-CLI-ARCHITECTURE.md`](docs/architecture/G10-CLI-ARCHITECTURE.md) · [`docs/architecture/G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md`](docs/architecture/G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md) |
+| **Developer Usage & Onboarding** | [`docs/usage/CLI-GUIDE.md`](docs/usage/CLI-GUIDE.md) · [`docs/usage/CONSUMER-ONBOARDING.md`](docs/usage/CONSUMER-ONBOARDING.md) · [`docs/adoption/CONSUMER-ONBOARDING-GUIDE.md`](docs/adoption/CONSUMER-ONBOARDING-GUIDE.md) · [`docs/adoption/FLEET-UPGRADE-RUNBOOK.md`](docs/adoption/FLEET-UPGRADE-RUNBOOK.md) · [`docs/adoption/PLATFORM-VERSIONING-AND-UPGRADES.md`](docs/adoption/PLATFORM-VERSIONING-AND-UPGRADES.md) |
+| **Security & Operations** | [`docs/security/security-architecture.md`](docs/security/security-architecture.md) · [`docs/security/threat-model.md`](docs/security/threat-model.md) · [`docs/security/G06-PLAN-LIFECYCLE.md`](docs/security/G06-PLAN-LIFECYCLE.md) · [`docs/security/G06-PLAN-ENCRYPTION.md`](docs/security/G06-PLAN-ENCRYPTION.md) · [`docs/security/G10-CONSUMER-SECURITY.md`](docs/security/G10-CONSUMER-SECURITY.md) · [`docs/operations/G09-OPERATIONAL-MATURITY-VERIFICATION.md`](docs/operations/G09-OPERATIONAL-MATURITY-VERIFICATION.md) |
+| **Milestones, Releases & Evidence** | [`docs/architecture/MILESTONES.md`](docs/architecture/MILESTONES.md) · [`docs/release-notes-v0.8.0.md`](docs/release-notes-v0.8.0.md) · [`docs/release-notes-v0.7.0.md`](docs/release-notes-v0.7.0.md) · [`docs/evidence/`](docs/evidence/) |
 
 ---
 
-## 24. Current Project Status
+## Limitations and Production Readiness Boundaries
 
-- **Current Release**: [`v0.8.0`](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.8.0) (Previous: [`v0.7.0`](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.7.0))
-- **Active Development Branch**: `main`
-- **Completed Phases**: G01 through G10.5.1 (Foundation through Plan Lifecycle State Correctness)
-- **Quality Gates**: 886 Python unit/adversarial tests (fail-closed zero-skip accounting, `>= 75.00%` combined statement+branch coverage gate at `76.60%` measured CI snapshot), 213 OPA/Rego policy tests, hash-verified supply chain audits, and Terraform safety validation enforced in CI (`InfraFlow Required Quality Gate`).
-
----
-
-## 25. Limitations and Production Readiness
-
-InfraFlow prioritizes absolute supply chain integrity and zero-cost verifiability. Potential adopters should note the following production boundary disclosures:
-
-1. **Cloud-Free Simulation Scope**: The platform validates multi-cloud adapter contracts, OIDC claim topologies, and backend configurations using mock providers and offline state snapshots. It does not connect to live, billable AWS, Azure, or GCP accounts.
-2. **KMS Key Management**: The default local verification harness uses software-backed ECDSA/AES key pairs for envelope encryption simulation. Production adoption requires configuring live cloud KMS Key ARNs or Azure Key Vault URIs.
-3. **Live OIDC Exchanges**: Reusable workflows declare full OIDC token exchange steps. Live execution requires configuring GitHub repository trust relationships in the target cloud identity providers.
-4. **State Storage**: State backends in reference fixtures use local storage. Production environments must provision actual S3 buckets, Azure Storage containers, or GCS buckets with matching permissions.
-5. **Human Approval Authority**: Pull Request approval gates and environment protections rely on GitHub repository environment configuration and branch protection rules.
-6. **Cryptographic Signatures vs. State Integrity Digests**: Asymmetric digital signatures (ECDSA P-256 with in-toto DSSE envelopes) are specifically implemented for Plan Provenance Attestations in `scripts/verify-plan-integrity.py`. For upgrade campaign state files and operational verification reports, deterministic SHA-256 canonical hashing is used for state integrity and tamper detection against accidental or unauthorized mutation.
-7. **Speculative Drift Simulation vs. Live Cloud Drift**: Drift detection simulates differences between expected and observed state snapshots; it does not connect to live cloud APIs to inspect live AWS, Azure, or GCP infrastructure.
-8. **Simulated vs. Real Upgrade Execution**: Upgrade campaigns generate simulated PR branches and metadata locally; actual remote branch creation and pull request merging remain under human operator authority.
-9. **Branch Protection Auditing vs. Administration**: Branch protection and ruleset compliance are audited via GitHub API checks (`scripts/audit-consumer-fleet.py`); InfraFlow does not programmatically override or configure organization-level repository administration settings.
-10. **LocalFS Single-Host Confinement**: The `LocalFSDriver` provides kernel-level concurrency control (`fcntl.flock`) and persistent fencing strictly on a single host. It is explicitly confined to single-host execution and is not a multi-host distributed lock manager; it does not provide cross-host coordination across separate CI runner instances or disjoint machines. Multi-host production workloads across separate runner machines will utilize future cloud drivers (AWS DynamoDB, Azure Blob, GCP GCS) designed in G10.4.1-R.
-11. **SQLite Replay Ledger Ephemeral Storage Boundary**: On standard ephemeral CI runners (such as GitHub-hosted `ubuntu-latest`), local SQLite storage does not persist across independent runner teardowns. Durable cross-runner replay prevention requires mounting persistent runner volumes or backing the ledger with an external datastore.
-12. **Best-Effort Workflow Cancellation Cleanup**: GitHub Actions step traps (`if: cancelled()`) execute on a best-effort basis during runner VM teardown. Hard runner terminations (such as forced process kills, host crashes, or immediate timeouts) can prevent post-cancellation handlers from executing. In such events, local lock recovery relies on lease TTL expiration (default 900s) on that host, while cross-runner isolation remains anchored in GitHub Actions concurrency groups and native Terraform backend state locking.
-13. **Separation of Concurrency Protections**: Terraform backend-native state locking (DynamoDB, Azure Blob leases, GCS preconditions), GitHub Actions workflow concurrency groups (`concurrency: { group: ... }`), and InfraFlow pre-execution state locking represent distinct, orthogonal layers of protection that operate independently.
+1. **Cloud-Free Simulation Scope**: All multi-cloud adapters, OIDC claim rules, remote backend contracts, and drift comparisons execute against Terraform `mock_provider` blocks and offline snapshots. InfraFlow has not been deployed to live AWS, Azure, or GCP accounts.
+2. **Ephemeral Software Key Pairs vs. Cloud KMS**: Local harnesses use generated ECDSA/Ed25519/AES test keys rather than hardware-backed AWS KMS Key ARNs, Azure Key Vault URIs, or Cloud KMS key rings.
+3. **Live OIDC Federated Trust Setup Required**: Reusable workflows declare standard OIDC actions and permission scoping, which require configuring cloud IAM federated identity trust relationships before running against real accounts.
+4. **Local State Storage in Reference Fixtures**: Reference fixtures and tests avoid cloud backend calls; real deployments require provisioned S3, Azure Blob, or GCS state buckets with native locking enabled.
+5. **Solo-Maintainer Review Boundary**: GitHub Ruleset `28389602` protects `main` against force pushes, deletions, and failed status checks (`bypass_actors: []`), with `required_approving_review_count: 0` configured for single-maintainer operation (`CODEOWNERS` routes paths without blocking self-authored merges).
+6. **Plan Provenance Signatures vs. Canonical JSON Digests**: Speculative Terraform plans use Ed25519 digital signatures in in-toto DSSE envelopes (`scripts/verify-plan-integrity.py`), whereas upgrade campaigns and operational maturity reports use deterministic SHA-256 canonical integrity digests to detect mutation rather than asymmetric PKI signing.
+7. **Simulated Drift & PR Metadata**: `simulate-drift.py` diffs expected/observed JSON files, and `orchestrate-campaign.py` creates local campaign state and simulated PR metadata rather than querying live cloud APIs or opening automated cross-repo PRs unassisted.
+8. **Branch Protection Auditing Only**: `audit-consumer-fleet.py` inspects remote repository protection via GitHub API and never mutates organization settings.
+9. **LocalFS Single-Host Lock Confinement**: `LocalFSDriver` (`fcntl.flock` + durable HWM counter) guarantees mutual exclusion on a single POSIX host only; cross-runner distributed locking awaits future cloud lock drivers (`DynamoDB`, `Azure Blob`, `GCS`).
+10. **Ephemeral SQLite Replay Ledger on Hosted CI**: `.infraflow/plan_replay_ledger.db` is local SQLite storage and does not persist across disposable GitHub-hosted runner VMs without external storage.
+11. **Best-Effort Workflow Cancellation Cleanup**: `if: cancelled()` traps attempt clean lock release during job teardown (`SIGINT` -> 7.5 s -> `SIGTERM` -> 2.5 s -> kill), falling back to lease TTL expiry (`900s` default) after hard VM crashes.
+12. **Orthogonal Concurrency Layers**: Terraform native backend locking, GitHub Actions `concurrency` groups, and InfraFlow pre-execution locks remain independent defensive layers.
+13. **Direct Python API vs. CLI/Pillar Enforcement**: Programmatic callers invoking `generate_compliance_report()` receive structured `fleet_is_complete` and `missing_consumers` fields without raising exceptions; fail-closed exit enforcement lives in `generate-compliance-dashboard.py` `main()` and `verify-operational-maturity.py` `verify_compliance_pillar()`.
 
 ---
 
-## 26. Roadmap
+## Roadmap, Contributing, and License
 
-- [x] **Milestone G01–G06**: Core reusable CI/CD, DevSecOps gates, plan protection, and envelope encryption.
-- [x] **Milestone G07**: Multi-cloud adapter integration (AWS, Azure, GCP).
-- [x] **Milestone G08**: Multi-repository adoption, consumer validation toolkit, and fleet upgrade planning.
-- [x] **Milestone G09.1–G09.4**: Fleet observability, drift detection, upgrade campaigns, and enterprise governance automation.
-- [x] **Milestone G10.1**: Unified platform developer experience, CLI, and diagnostic engine (`infraflow`).
-- [x] **Milestone G10.2**: Self-service consumer onboarding, scaffolding (`infraflow init`), and fleet registration.
-- [x] **Milestone G10.3**: Consumer secret defense (`SecretScanner`) and semantic destruction protection (`critical_resources.rego`).
-- [x] **Milestone G10.3.1**: Security integration assurance, multi-cloud conftest evaluation, and decommission authorization hardening.
-- [x] **Milestone G10.4.1 / G10.4.1-R**: Distributed locking architecture refinement, backend-bound identity, realistic fencing enforcement, durable atomic tokens, time safety, and decoupled admin recovery.
-- [x] **Milestone G10.4.2**: Core locking engine & LocalFS driver (`LocalFSDriver` & `MockDistributedDriver`), durable HWM fencing tokens, secret defense, and fast-fail heartbeat.
-- [x] **Milestone G10.4.3**: Distributed locking integration, multiprocessing concurrency, failure recovery, filesystem security, CLI lock inspect, and adversarial validation.
-- [x] **Milestone G10.4.4**: Plan lifecycle integration & lock authority validation, replay ledger fencing token enforcement, stale owner rejection, uncertain outcome preservation, and independent cloud-native locking assessment.
-- [x] **Milestone G10.5 / G10.5.1**: Independent integration and reliability audit, plan lifecycle state correctness, atomic SQLite transitions, idempotent consumption, and workflow integration.
-- [ ] **Future Horizons (Post-G10)**: Optional multi-cloud state lock driver adapters (AWS DynamoDB, Azure Blob, GCP GCS) for multi-runner coordination, externalized durable replay ledger persistence, and pluggable alerting sinks.
-
----
-
-## 27. Contributing
-
-We welcome contributions! Please review [`CONTRIBUTING.md`](CONTRIBUTING.md) for local development setup, testing requirements, and security guidelines.
-
----
-
-## 28. License
-
-InfraFlow is licensed under the **Apache License, Version 2.0**. See [`LICENSE`](LICENSE) for the full license text.
+- **Completed**: Milestones `G01`–`G10.5.1` (Core CI/CD, DevSecOps Gates, Plan Attestation/Encryption/Replay, Multi-Cloud Adapters, Multi-Repo Adoption, Operational Maturity G09, Unified CLI & Distributed Local Locking G10, plus `v0.9.0` Phases 1–7 hardening and architecture modularization). Current published release: [`v0.8.0`](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.8.0).
+- **Future Horizons (Post-`v0.9.0`)**: Cloud-backed distributed lock drivers (`DynamoDB`, `Azure Blob Lease`, `GCS Preconditions`) for cross-runner locking, external durable replay ledger storage, and live-account integration harnesses.
+- **Contributing**: See [`CONTRIBUTING.md`](CONTRIBUTING.md) for local quality gate expectations and security invariants.
+- **License**: Apache License, Version 2.0 — see [`LICENSE`](LICENSE).

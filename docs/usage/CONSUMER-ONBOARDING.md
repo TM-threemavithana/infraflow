@@ -1,22 +1,34 @@
 # InfraFlow Self-Service Consumer Onboarding Tutorial & Guide
 
-**Milestone:** G10.2  
-**Platform Version:** `v0.8.0`
-**Tooling:** `infraflow` CLI (`init`, `validate`, `register`, `doctor`)  
+**Tooling:** `infraflow` CLI (`doctor`, `init`, `validate`, `register`, `drift`, `upgrade`, `lock`)
+**Target Platform Reference:** `v0.8.0` / `77484547406bee062a58ab7a6c18b07d0ed45379`
 
-Welcome to the **InfraFlow Self-Service Consumer Onboarding Guide**. This tutorial guides platform engineers and application development teams through creating, validating, testing, and registering new infrastructure repositories under InfraFlow enterprise governance.
+Welcome to the **InfraFlow Developer Quick Start & Consumer Onboarding Guide**. Follow these steps to install InfraFlow in an isolated Python environment, verify your workstation, scaffold and test AWS/Azure/GCP consumer modules offline (\$0.00 spend), connect caller workflows to reusable workflows, and run the local quality suite. For low-level manual workflow contracts across existing repositories, see [`../adoption/CONSUMER-ONBOARDING-GUIDE.md`](../adoption/CONSUMER-ONBOARDING-GUIDE.md).
 
 ---
 
-## 1. Overview & Core Tenets
+## 1. Prerequisites, Installation & Core Tenets
 
-InfraFlow enables self-service infrastructure delivery without sacrificing centralized security, compliance, or operational controls:
+### Required vs. Optional Tooling
+- **Required for CLI & Python Tests**: Python `3.10+` (`3.12` recommended) and hash-verified Python packages in [`../../requirements/runtime.txt`](../../requirements/runtime.txt) (`pyyaml`, `cryptography`, `pycparser`, `typing-extensions`). Dev/test packages live in [`../../requirements/dev.txt`](../../requirements/dev.txt).
+- **Optional External Binaries** (required for local Terraform/OPA/CI security verification): `terraform >= 1.6.0`, `git >= 2.0`, `conftest`, `opa`, `tflint`, `trivy`, `actionlint`, `zizmor`, `gitleaks`. Live cloud credentials (`AWS_*`, `AZURE_*`, `GCP_*`) are **never required**.
 
-1. **$0.00 Cloud Spending Guarantee:** Everything can be initialized, tested, and validated locally and offline with zero billable cloud API calls.
-2. **Immutable Platform Pinning:** All generated workflows reference immutable 40-character commit SHAs (e.g. `@be51718f06a2662099500a710e93e6e8201b4f1c`). Mutable branch tags (`@main`, `@master`, `@latest`) are strictly forbidden.
-3. **Fail-Closed Overwrite Protection:** The CLI never overwrites an existing non-empty directory unless the explicit `--force` flag is provided.
-4. **Least-Privilege Token Permissions:** Workflows default to read-only permissions (`contents: read`) with zero secret inheritance.
-5. **Central Fleet Registration:** Registration into `config/fleet-manifest.yaml` requires pre-flight validation and enforces global repository and consumer ID uniqueness.
+```bash
+git clone https://github.com/TM-threemavithana/infraflow.git
+cd infraflow
+
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install --require-hashes -r requirements/runtime.txt
+python3 -m pip install --no-deps --no-build-isolation -e .
+```
+
+### Core Onboarding Tenets
+1. **\$0.00 Cloud Spending Guarantee:** Everything initializes, validates, and tests locally and offline with zero billable cloud API calls.
+2. **Immutable Platform Pinning:** Workflows must pin immutable 40-character commit SHAs (e.g. `@77484547406bee062a58ab7a6c18b07d0ed45379` for upgraded fleet consumers, or auto-discovered `HEAD` during `infraflow init`). Mutable `@main` / `@v1` tags are forbidden.
+3. **Fail-Closed Overwrite Protection:** The CLI never overwrites an existing non-empty directory unless `--force` is specified.
+4. **Least-Privilege Token Permissions:** Caller PR workflows use `permissions: contents: read` with zero `secrets: inherit`.
+5. **Central Fleet Registration:** Registration into `config/fleet-manifest.yaml` validates schemas and enforces global consumer ID / repo uniqueness.
 
 ---
 
@@ -128,6 +140,37 @@ Success! 1 passed, 0 failed.
 
 ---
 
+### Step 4.5: Explore Reference Cloud-Free Modules (AWS, Azure, GCP)
+
+Before connecting production modules, inspect and run the bundled cloud-free reference modules under [`../../examples/`](../../examples/) (`aws-reference-module`, `azure-reference-module`, `gcp-reference-module`, `cloud-free-module`, `consumer-workflow`):
+
+```bash
+# Validate and test AWS, Azure, and GCP reference modules offline ($0.00 spend)
+for mod in aws-reference-module azure-reference-module gcp-reference-module cloud-free-module; do
+  (cd "examples/${mod}" && terraform init -backend=false && terraform validate && terraform test)
+done
+```
+
+### Step 4.6: Run Local Quality Verification Suite
+
+```bash
+# 1. Full Python regression suite with coverage gate (>= 75%) [requires requirements/dev.txt]
+python3 scripts/run-python-tests.py --tests-dir tests --reports-dir reports --coverage --min-coverage 75.0
+
+# 2. All 213 OPA / Conftest policy unit tests
+conftest verify --policy policies/
+
+# 3. Full local quality suite (optional binaries checked cleanly)
+./scripts/validate-local.sh
+```
+
+**Common Onboarding Failure Conditions**:
+- Missing `infraflow.config.yaml` or unpinned `@main` / `@v0.8.0` workflow ref -> `infraflow validate` exits `1`.
+- Requesting `enable-*-auth: true` or `id-token: write` inside a `pull_request` workflow -> rejected by `governance-gate` (`SEC-02`) and OPA policies.
+- Calling `--fleet-root <dir>` missing any consumer registered in `config/fleet-manifest.yaml` -> `upgrade`, `generate-compliance-dashboard.py`, and `verify-operational-maturity.py` fail closed (`exit 1`) without substituting fixtures.
+
+---
+
 ### Step 5: Validate Consumer Governance Contract
 
 Run the InfraFlow governance validator against your configuration:
@@ -145,7 +188,7 @@ infraflow validate --config billing-platform/infraflow.config.yaml
   [ PASS ] Environment: Valid (dev)
   [ PASS ] Adapter: Valid (aws)
   [ PASS ] Platform Reference: Canonical (TM-threemavithana/infraflow)
-  [ PASS ] Platform Pinning: Immutable 40-char SHA (be51718f...)
+  [ PASS ] Platform Pinning: Immutable 40-char SHA (77484547...)
   [ PASS ] Terraform Version: Valid (1.10.4)
   [ PASS ] Terraform Directory: Path format valid ('terraform')
   [ PASS ] Security Controls: Mandatory scanners enforced
@@ -178,8 +221,8 @@ Consumer Identifier:      billing-platform
 Repository Identity:      TM-threemavithana/infraflow-billing-platform
 Target Adapter:           aws
 Rollout Role:             progressive
-Target Candidate SHA:     be51718f...
-Rollback Reference SHA:   f1ad39fb...
+Target Candidate SHA:     77484547...
+Rollback Reference SHA:   be51718f...
 Max Allowed Deletions:    10
 Caller Workflow:          .github/workflows/infraflow-ci.yml
 ------------------------------------------------------------------------------

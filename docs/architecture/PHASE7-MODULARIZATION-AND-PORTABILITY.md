@@ -50,3 +50,23 @@ Machine-specific local path assumptions (`"/home/tharuka/projects"` and `"/home/
   - `scripts/audit-consumer-fleet.py`, `scripts/plan-fleet-upgrade.py`, `scripts/orchestrate-campaign.py`, and `scripts/generate-compliance-dashboard.py` now resolve platform and fleet defaults dynamically from `INFRAFLOW_PLATFORM_DIR`, `INFRAFLOW_REPO_ROOT`, `INFRAFLOW_FLEET_ROOT`, relative checkout siblings (when present), and repository `fixtures/consumers/`. Explicit missing `--fleet-root` directories continue to fail closed.
   - `scripts/run_azure_negative_tests.py` resolves `PLATFORM_DIR` via `INFRAFLOW_PLATFORM_DIR`/`INFRAFLOW_REPO_ROOT`, `.infraflow-platform`, current repository root, or sibling `../infraflow`, and locates `conftest` via `INFRAFLOW_CONFTEST_BIN`, `RUNNER_TEMP`, `shutil.which("conftest")`, `Path.home() / ".local/bin/conftest"`, and system paths.
 - **Test Harness (`tests/test_azure_adapter.py`, `tests/test_azure_adversarial_integration.py`, `tests/test_gcp_adversarial_integration.py`, `tests/test_critical_resources.py`)**: Replaced hardcoded `/home/tharuka` paths with portable `INFRAFLOW_CONFTEST_BIN`, `RUNNER_TEMP`, `shutil.which`, `Path.home()`, and standard system paths.
+
+---
+
+## 4. Fleet Discovery Consistency & Fail-Closed Compliance Integration
+
+Phase 7 follow-on hardening eliminated layout ambiguity and permissive exit defaults across all fleet tools:
+
+- **Uniform Layout Selection (`infraflow/environment.py: resolve_fleet_selection`)**: Fleet roots select a single consistent directory convention (`repository`, `consumer_id`, or `workload`) across all registered consumers in `config/fleet-manifest.yaml` rather than mixing sibling clones with repository fixtures on a per-consumer basis. Nested `fixtures/consumers/<workload>` fallback is rejected under explicit `--fleet-root` or `INFRAFLOW_FLEET_ROOT` overrides.
+- **Authoritative `Path(".")` vs `None`**: Passing `Path(".")` (`--fleet-root .`) resolves the current directory authoritatively instead of silently converting `"."` to auto-discovery (`None`). Only an omitted/`None` root performs automatic sibling -> fixture fallback.
+- **Fail-Closed Completeness Across Dashboard & Operational Maturity Gates**:
+  - `scripts/generate-compliance-dashboard.py: generate_compliance_report()` returns `fleet_is_complete`, `missing_consumers`, `fleet_layout`, and `fleet_selection_source` inside `fleet_summary` without turning the reporting function into an exception-only API.
+  - Both `generate-compliance-dashboard.py` CLI (`main()`) and `scripts/verify-operational-maturity.py` (`verify_compliance_pillar()`) fail closed (exit code `1` / Pillar 2 `FAIL` -> `overall_status = "NON_COMPLIANT"`) whenever consumers are missing or `fleet_is_complete` is `False`, independently of `enforce_threshold` (including `0.0`).
+  - Complete uniform fleets continue to honor `--enforce-threshold` (`0.0` allows informational posture reporting on the dashboard without threshold failure; `> 0.0` enforces the score floor).
+
+---
+
+## 5. Dependency Reproducibility & Standalone Packaging Integration
+
+- **Hash-Verified Requirement Lockfiles**: [`requirements/runtime.txt`](../../requirements/runtime.txt), [`requirements/dev.txt`](../../requirements/dev.txt), [`requirements/build.txt`](../../requirements/build.txt), and [`requirements/lock.txt`](../../requirements/lock.txt) are compiled with `pip-compile --generate-hashes`, verified via [`scripts/lock-dependencies.sh --check`](../../scripts/lock-dependencies.sh), and audited with `pip-audit --strict` across all CI Python versions (`3.10`, `3.11`, `3.12`).
+- **PEP 517/621 Packaging Parity**: `pyproject.toml` packages `infraflow/` and `infraflow.resources` (`scripts/`, `policies/`, `templates/`, `config/fleet-manifest.yaml`, `build_metadata.json`). Isolated wheel and sdist verification (`tests/test_standalone_packaging.py`) proves all 7 CLI subcommands execute cleanly outside the source tree using runtime dependencies alone.

@@ -110,7 +110,7 @@ resource "aws_iam_openid_connect_provider" "github_actions" {
 
 ## 3. IAM Role Trust Policy Security Standard
 
-The IAM role trust policy defines *who* can assume the role. InfraFlow enforces strict Policy-as-Code guardrails via [`policies/aws/iam_oidc.rego`](file:///home/tharuka/projects/infraflow/policies/aws/iam_oidc.rego) to eliminate overly permissive configurations.
+The IAM role trust policy defines *who* can assume the role. InfraFlow enforces strict Policy-as-Code guardrails via [`policies/aws/iam_oidc.rego`](../../policies/aws/iam_oidc.rego) to eliminate overly permissive configurations.
 
 ### 3.1 Standard Production Trust Policy Blueprint
 
@@ -154,7 +154,7 @@ For GitHub repositories created after July 15, 2026 (or organizations enforcing 
 Older repositories continue to support the legacy name-only subject format:
 `repo:OWNER/REPO:(ref:refs/heads/<branch>|ref:refs/tags/<tag>|environment:<env>)`
 
-InfraFlow's OPA policy [`policies/aws/iam_oidc.rego`](file:///home/tharuka/projects/infraflow/policies/aws/iam_oidc.rego) supports **both** immutable and legacy formats while strictly verifying numeric ID integrity and rejecting wildcards.
+InfraFlow's OPA policy [`policies/aws/iam_oidc.rego`](../../policies/aws/iam_oidc.rego) supports **both** immutable and legacy formats while strictly verifying numeric ID integrity and rejecting wildcards.
 
 | Scoping Model | `sub` Claim Format (Immutable / Legacy) | Permitted In InfraFlow | Security Evaluation |
 |---|---|:---:|---|
@@ -292,7 +292,7 @@ Terraform state files contain sensitive data (resource IDs, IP addresses, secret
      - `block_public_policy = true`
      - `ignore_public_acls = true`
      - `restrict_public_buckets = true`
-   - Enforced by InfraFlow Rego policy [`policies/aws/s3.rego`](file:///home/tharuka/projects/infraflow/policies/aws/s3.rego).
+   - Enforced by InfraFlow Rego policy [`policies/aws/s3.rego`](../../policies/aws/s3.rego).
 4. **Enforce TLS 1.2+ In Transit**:
    - Bucket policy must explicitly deny non-HTTPS traffic (`aws:SecureTransport: false`).
 
@@ -394,7 +394,7 @@ InfraFlow enforces a strict **$0.00 cloud budget constraint** during CI and loca
 | **Workflow Syntax & Context** | `actionlint` (v1.7.7) | Validates workflow AST, context properties, expressions, and action versions. |
 | **Supply Chain Security** | `zizmor` (v1.32.0) | Audits runner permissions, action commit SHAs, and injection vectors. |
 | **Input Guards & Path Traversal** | Shell / Bash Regex Harness | Tests role ARN formats, region allowlists, bucket name rules, and traversal rejection. |
-| **OIDC Trust Policy Security** | `conftest verify` / OPA | Evaluates IAM trust policy JSON structures against [`policies/aws/iam_oidc.rego`](file:///home/tharuka/projects/infraflow/policies/aws/iam_oidc.rego). |
+| **OIDC Trust Policy Security** | `conftest verify` / OPA | Evaluates IAM trust policy JSON structures against [`policies/aws/iam_oidc.rego`](../../policies/aws/iam_oidc.rego). |
 | **Terraform Code Integrity** | `terraform validate` & `test` | Validates HCL consistency and runs unit tests using mock provider configurations. |
 
 ### 9.2 Explicit Limitations of Mocked Testing

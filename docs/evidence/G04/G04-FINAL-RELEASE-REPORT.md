@@ -131,11 +131,11 @@ To ensure engineering truthfulness, the following scope boundaries are explicitl
 
 ## 8. Documentation & Verification Evidence References
 
-- **Platform Architecture Specification:** [`docs/architecture/ARCHITECTURE.md`](file:///home/tharuka/projects/infraflow/docs/architecture/ARCHITECTURE.md)
-- **Milestone Tracking:** [`docs/architecture/MILESTONES.md`](file:///home/tharuka/projects/infraflow/docs/architecture/MILESTONES.md)
-- **Adversarial Security Verification Report:** [`docs/evidence/G04/adversarial-trust-boundary-report.md`](file:///home/tharuka/projects/infraflow/docs/evidence/G04/adversarial-trust-boundary-report.md)
-- **Solo Governance Approval Model:** [`docs/planning/approval-model.md`](file:///home/tharuka/projects/infraflow/docs/planning/approval-model.md)
-- **DevSecOps Architecture & Quality Gates:** [`docs/security/security-architecture.md`](file:///home/tharuka/projects/infraflow/docs/security/security-architecture.md)
+- **Platform Architecture Specification:** [`docs/architecture/ARCHITECTURE.md`](../../architecture/ARCHITECTURE.md)
+- **Milestone Tracking:** [`docs/architecture/MILESTONES.md`](../../architecture/MILESTONES.md)
+- **Adversarial Security Verification Report:** [`docs/evidence/G04/adversarial-trust-boundary-report.md`](adversarial-trust-boundary-report.md)
+- **Solo Governance Approval Model:** [`docs/planning/approval-model.md`](../../planning/approval-model.md)
+- **DevSecOps Architecture & Quality Gates:** [`docs/security/security-architecture.md`](../../security/security-architecture.md)
 - **Published GitHub Release:** [InfraFlow v0.2.0](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.2.0)
 
 ---
