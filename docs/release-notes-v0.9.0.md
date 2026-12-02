@@ -1,8 +1,8 @@
 # InfraFlow v0.9.0 — Quality Gates, Supply Chain Hardening & Modular Architecture (Cloud-Free)
 
-**Status:** Release Preparation (`0.9.0` package & documentation prepared on branch `release/v0.9.0`; Git tag `v0.9.0` and GitHub Release publication occur after PR review and merge to `main` in Phase 9B).  
-**Latest Published Fleet Release (Pre-Tag):** `v0.8.0` (`config/fleet-manifest.yaml` intentionally retains `current_release_tag: "v0.8.0"` and consumer target `77484547406bee062a58ab7a6c18b07d0ed45379` until `v0.9.0` is published on `main`).  
-**Previous Release:** [`v0.8.0`](release-notes-v0.8.0.md) (`16ed6f6b0880333190c1e861452060b7414a240d`)
+- **Status:** Release Preparation (`0.9.0` package & documentation prepared on branch `release/v0.9.0`; Git tag `v0.9.0` and GitHub Release publication occur only after PR approval, merge to `main`, `main`-branch CI verification, and explicit publication authorization).
+- **Latest Published Fleet Release & Approved Consumer Target:** `v0.8.0` (`config/fleet-manifest.yaml` retains `current_release_tag: "v0.8.0"`, `candidate_sha` / `approved_deployment_target_sha: "77484547406bee062a58ab7a6c18b07d0ed45379"`, rollback `"be51718f06a2662099500a710e93e6e8201b4f1c"`, and existing consumer commits during Phase 9A; consumer upgrades to `v0.9.0` require separate staged rollout authorization).
+- **Previous Release:** [`v0.8.0`](release-notes-v0.8.0.md) (`16ed6f6b0880333190c1e861452060b7414a240d`)
 
 > [!CAUTION]
 > **CLOUD-FREE GOVERNANCE & REAL GITHUB BOUNDARY DISCLOSURE**:
@@ -52,23 +52,32 @@ InfraFlow **v0.9.0** consolidates seven progressive engineering phases (`165e03f
 - **Single-Host State Locking**: `LocalFSDriver` (`fcntl.flock` + durable HWM fencing counter) coordinates concurrency strictly on a single POSIX host; cross-runner locking requires cloud backends (`DynamoDB`, `Azure Blob Lease`, `GCS Preconditions`) planned post-`v0.9.0`.
 - **Ephemeral SQLite Replay Ledger**: `.infraflow/plan_replay_ledger.db` is local SQLite storage and does not persist across disposable GitHub-hosted runner VMs without external persistence.
 - **SBOM Scope**: `infraflow-runtime-dependencies.cdx.json` inventories Python runtime packages (`requirements/runtime.txt`) only; dev/build/lock Python packages, external CLI binaries, and Terraform providers are excluded and tracked separately via lockfiles and `.terraform.lock.hcl`.
+- **Distribution Provenance Boundary**: Any wheel, sdist, or SBOM built locally during release preparation or by pull-request CI against temporary GitHub PR merge commits (such as PR #22 temporary merge commit `820f2be43c16480ce2be52e2c798540d847d4297`) is **pre-release verification evidence only** and is **not authorized for release publication**. Final `v0.9.0` GitHub Release assets must come strictly from the successful `main`-branch CI run against the exact tagged `main` commit.
 - **Offline Cloud & PR Simulation**: Cloud adapters, drift diffs (`scripts/simulate-drift.py`), and upgrade campaign orchestration (`scripts/orchestrate-campaign.py`) operate offline without calling live cloud provider APIs.
 
 ---
 
-## Phase 9B — Post-Merge Release & Fleet Reconciliation Plan
+## Phase 9B — Approved Post-Merge Publication & Metadata Reconciliation Sequence
 
-After this release-preparation PR is reviewed, passes all required GitHub Actions checks, and merges into `main`:
+Publication of platform release `v0.9.0` is strictly separated from consumer deployment target promotion:
 
-1. **Tag & Publish Release on `main`**:
-   - Create annotated Git tag `v0.9.0` pointing to the merged `main` release commit SHA `<MAIN_RELEASE_SHA>` (no release tag is created prior to merge).
-   - Publish GitHub Release `v0.9.0` attaching:
-     - `infraflow-0.9.0-py3-none-any.whl` + SHA-256 checksum
-     - `infraflow-0.9.0.tar.gz` + SHA-256 checksum
-     - `infraflow-runtime-dependencies.cdx.json` + `sbom/README.md`
-2. **Fleet Manifest & Consumer SHA Reconciliation PR (Separate PR)**:
-   - Update `config/fleet-manifest.yaml` `current_release_tag` -> `"v0.9.0"`, `current_release_sha` -> `<MAIN_RELEASE_SHA>`, `candidate_sha` / `approved_deployment_target_sha` -> `<MAIN_RELEASE_SHA>` (retaining verified rollback SHA `77484547406bee062a58ab7a6c18b07d0ed45379` / `be51718f...` per policy).
-   - Execute staged Canary (`infraflow-consumer-networking`) -> Progressive (`infraflow-consumer-application`, `infraflow-consumer-data-platform`) consumer workflow SHA updates and verify `InfraFlow Required Quality Gate` + `Fleet Observability & Compliance Gate`.
+1. Merge the independently approved release preparation PR (`#22`) into `main`.
+2. Verify successful `main`-branch CI (`InfraFlow Required Quality Gate`) and fleet compliance (`Fleet Observability & Compliance Gate`) against the exact merged `main` commit.
+3. Inspect clean wheel (`infraflow-0.9.0-py3-none-any.whl`), sdist (`infraflow-0.9.0.tar.gz`), and CycloneDX runtime SBOM (`infraflow-runtime-dependencies.cdx.json`) artifacts generated by that successful `main`-branch CI run on that exact commit.
+4. Obtain explicit release publication authorization.
+5. Create annotated Git tag `v0.9.0` pointing to the verified `main` commit (`<MAIN_RELEASE_SHA>`).
+6. Publish GitHub Release `v0.9.0` with the verified `main`-branch distribution artifacts, SHA-256 checksums, and runtime SBOM.
+7. Create a separate governed metadata reconciliation PR against `main`.
+8. Update **only** `current_release_tag` (`"v0.9.0"`) and `current_release_sha` (`<MAIN_RELEASE_SHA>`) in `config/fleet-manifest.yaml`, together with necessary tests and published-release documentation.
+9. Preserve all existing consumer deployment and rollback references:
+   - `candidate_sha`: `77484547406bee062a58ab7a6c18b07d0ed45379`
+   - `approved_deployment_target_sha`: `77484547406bee062a58ab7a6c18b07d0ed45379`
+   - Existing consumer `current_sha` and `target_sha` values (`infraflow-consumer-networking`, `infraflow-consumer-application`, `infraflow-consumer-data-platform`)
+   - Known-good rollback SHA: `be51718f06a2662099500a710e93e6e8201b4f1c`
+   - Existing consumer repository commits and `upgrade_stage: "fleet-verified"` status
+
+> [!IMPORTANT]
+> **Future Consumer Upgrade Policy**: Publishing `v0.9.0` does **not** promote consumer deployment targets. Any future consumer fleet upgrade from `77484547406bee062a58ab7a6c18b07d0ed45379` to `v0.9.0` requires separate staged rollout authorization (Canary followed by Progressive verification).
 
 ---
 

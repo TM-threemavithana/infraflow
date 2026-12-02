@@ -20,7 +20,7 @@ Instead of allowing individual application and platform repositories to author a
 
 | Dimension | What InfraFlow Delivers |
 |---|---|
-| **Engineering Problem Solved** | Eliminates CI/CD pipeline sprawl, long-lived cloud secrets in CI, unverified/tamperable Terraform plan files, silent multi-repo workflow drift, uncoordinated platform upgrades, and cloud-sandbox billing in CI. |
+| **Engineering Problem Solved** | Eliminates CI/CD pipeline sprawl, long-lived cloud credentials in CI, unverified or tamperable Terraform plan files, silent multi-repo workflow drift, uncoordinated platform upgrades, and cloud-sandbox billing in CI. |
 | **Core Stack** | Python 3.10–3.12 (`pyyaml`, `cryptography`), Terraform `>= 1.6.0` (tested on `1.10.4` & `1.6.6`), OPA / Conftest, TFLint, Trivy, Actionlint, Zizmor, Gitleaks, SQLite, GitHub Actions `workflow_call` & Rulesets. |
 | **Key Security & SRE Capabilities** | 40-char SHA pinning; OIDC identity topologies (AWS/Azure/GCP); 213 Rego policy tests; Ed25519 + DSSE plan provenance; AES-256-GCM envelope encryption; SQLite replay ledger; single-host monotonic fencing (`LocalFSDriver`); semantic destruction blast-radius guards; canary-gated staged fleet upgrades & atomic rollback. |
 | **Verified Engineering Achievements** | **887 Python unit & adversarial tests** across Python 3.10–3.12 (**`76.60%` combined statement+branch coverage**, `>= 75%` fail-closed CI gate); **213 OPA/Conftest policy tests**; 4 hash-verified dependency lockfiles (`--require-hashes` + `pip-audit` + CycloneDX SBOM); active branch rulesets across platform + 3 upgraded consumer repositories; modular Phase 7 CLI architecture. |
@@ -334,7 +334,7 @@ gitleaks detect --source . --verbose
 
 ## Roadmap, Contributing, and License
 
-- **Completed**: Milestones `G01`–`G10.5.1` (Core CI/CD, DevSecOps Gates, Plan Attestation/Encryption/Replay, Multi-Cloud Adapters, Multi-Repo Adoption, Operational Maturity G09, Unified CLI & Distributed Local Locking G10, plus `v0.9.0` hardening, modularization, and release preparation). Package version prepared: `0.9.0` ([`docs/release-notes-v0.9.0.md`](docs/release-notes-v0.9.0.md), [`CHANGELOG.md`](CHANGELOG.md)); current published GitHub release: [`v0.8.0`](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.8.0).
+- **Completed**: Milestones `G01`–`G10.5.1` (Core CI/CD, DevSecOps Gates, Plan Attestation/Encryption/Replay, Multi-Cloud Adapters, Multi-Repo Adoption, Operational Maturity G09, Unified CLI & Distributed Local Locking G10, plus `v0.9.0` hardening, modularization, and release preparation). Package version prepared: `0.9.0` ([`docs/release-notes-v0.9.0.md`](docs/release-notes-v0.9.0.md), [`CHANGELOG.md`](CHANGELOG.md)); current published GitHub release: [`v0.8.0`](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.8.0) (approved consumer fleet deployments remain pinned to `77484547...` until separate staged rollout authorization).
 - **Future Horizons (Post-`v0.9.0`)**: Cloud-backed distributed lock drivers (`DynamoDB`, `Azure Blob Lease`, `GCS Preconditions`) for cross-runner locking, external durable replay ledger storage, and live-account integration harnesses.
 - **Contributing**: See [`CONTRIBUTING.md`](CONTRIBUTING.md) for local quality gate expectations and security invariants.
 - **License**: Apache License, Version 2.0 — see [`LICENSE`](LICENSE).

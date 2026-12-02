@@ -8,8 +8,8 @@ This project adheres to [Semantic Versioning 2.0.0](https://semver.org/) for pla
 
 ## [0.9.0] — Release Candidate Preparation (`release/v0.9.0`)
 
-**Status**: Release preparation open against `main` (not yet tagged or published to GitHub Releases; current latest published GitHub Release remains `v0.8.0`).  
-**Detailed Notes**: [`docs/release-notes-v0.9.0.md`](docs/release-notes-v0.9.0.md)
+- **Status**: Release preparation open against `main` (not yet tagged or published to GitHub Releases; current latest published GitHub Release remains `v0.8.0`).
+- **Detailed Notes**: [`docs/release-notes-v0.9.0.md`](docs/release-notes-v0.9.0.md)
 
 ### Added
 - Fail-closed CI quality gates across Python `3.10`, `3.11`, and `3.12` (`scripts/run-python-tests.py` with zero-skip accounting and `coverage.py` combined statement+branch `>= 75.00%` gate + tampered/inconsistent coverage summary rejection).
@@ -21,7 +21,7 @@ This project adheres to [Semantic Versioning 2.0.0](https://semver.org/) for pla
 
 ### Changed
 - Reconciled progressive consumer fleet upgrade from `2ce0ddd5...` to `77484547...` across `infraflow-consumer-networking`, `infraflow-consumer-application`, and `infraflow-consumer-data-platform` while retaining verified rollback compatibility (`be51718f...`).
-- Synchronized package metadata, runtime constants, and CLI reporting cleanly to `0.9.0` while keeping `config/fleet-manifest.yaml` pointed at the latest published release (`v0.8.0`) until post-tag Phase 9B reconciliation.
+- Synchronized package metadata, runtime constants, and CLI reporting cleanly to `0.9.0` while keeping `config/fleet-manifest.yaml` unchanged during Phase 9A; post-publication metadata reconciliation updates only `current_release_tag` and `current_release_sha`, preserving approved consumer deployment target `77484547...`, existing consumer pins, and known-good rollback `be51718f...` until separate staged rollout authorization.
 
 ### Fixed
 - Eliminated privileged `sudo` fixture setups and hardcoded machine/binary paths (`INFRAFLOW_PLATFORM_DIR`, `INFRAFLOW_FLEET_ROOT`, `INFRAFLOW_CONFTEST_BIN`, `shutil.which`).
