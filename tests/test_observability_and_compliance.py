@@ -458,6 +458,222 @@ class TestComplianceDashboard(unittest.TestCase):
         self.assertNotIn("secret-api-key-value-here", scrubbed)
         self.assertIn("[REDACTED_SECRET]", scrubbed)
 
+    def _copy_uniform_fleet(self, dest_root: Path, layout: str, include_workloads=None) -> Path:
+        dest_root.mkdir(parents=True, exist_ok=True)
+        mapping = {
+            "networking": {
+                "repository": "infraflow-consumer-networking",
+                "consumer_id": "consumer-networking",
+                "workload": "networking",
+            },
+            "application": {
+                "repository": "infraflow-consumer-application",
+                "consumer_id": "consumer-application",
+                "workload": "application",
+            },
+            "data-platform": {
+                "repository": "infraflow-consumer-data-platform",
+                "consumer_id": "consumer-data-platform",
+                "workload": "data-platform",
+            },
+        }
+        selected = include_workloads or ["networking", "application", "data-platform"]
+        for w_name in selected:
+            src = REPO_ROOT / "fixtures" / "consumers" / w_name
+            dst = dest_root / mapping[w_name][layout]
+            shutil.copytree(src, dst)
+        return dest_root
+
+    def test_32_cli_incomplete_explicit_fleet_root_fails_without_enforce_threshold(self):
+        incomplete_root = self._copy_uniform_fleet(
+            Path(self.temp_dir) / "incomplete_explicit",
+            layout="repository",
+            include_workloads=["networking", "application"],
+        )
+        out_json = Path(self.temp_dir) / "incomplete.json"
+        out_md = Path(self.temp_dir) / "incomplete.md"
+        out_html = Path(self.temp_dir) / "incomplete.html"
+        res = subprocess.run(
+            [
+                sys.executable,
+                str(REPO_ROOT / "scripts" / "generate-compliance-dashboard.py"),
+                "--manifest", str(self.manifest_path),
+                "--fleet-root", str(incomplete_root),
+                "--output-json", str(out_json),
+                "--output-markdown", str(out_md),
+                "--output-html", str(out_html),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("consumer-data-platform", res.stderr)
+        self.assertNotIn("consumer-networking", res.stderr)
+        self.assertTrue(out_json.is_file())
+        self.assertTrue(out_md.is_file())
+        self.assertTrue(out_html.is_file())
+        data = json.loads(out_json.read_text(encoding="utf-8"))
+        self.assertFalse(data["fleet_summary"]["fleet_is_complete"])
+        self.assertEqual(data["fleet_summary"]["missing_consumers"], ["consumer-data-platform"])
+
+    def test_33_cli_incomplete_env_fleet_root_fails_without_threshold_enforcement(self):
+        env_incomplete = self._copy_uniform_fleet(
+            Path(self.temp_dir) / "incomplete_env",
+            layout="consumer_id",
+            include_workloads=["networking"],
+        )
+        out_json = Path(self.temp_dir) / "incomplete_env.json"
+        env = dict(os.environ)
+        env["INFRAFLOW_FLEET_ROOT"] = str(env_incomplete)
+        res = subprocess.run(
+            [
+                sys.executable,
+                str(REPO_ROOT / "scripts" / "generate-compliance-dashboard.py"),
+                "--manifest", str(self.manifest_path),
+                "--output-json", str(out_json),
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("consumer-application", res.stderr)
+        self.assertIn("consumer-data-platform", res.stderr)
+        self.assertNotIn("consumer-networking", res.stderr)
+        data = json.loads(out_json.read_text(encoding="utf-8"))
+        self.assertEqual(data["fleet_summary"]["fleet_selection_source"], "env")
+        self.assertFalse(data["fleet_summary"]["fleet_is_complete"])
+        self.assertEqual(
+            data["fleet_summary"]["missing_consumers"],
+            ["consumer-application", "consumer-data-platform"],
+        )
+
+    def test_34_cli_explicit_dot_fleet_root_with_missing_consumers_fails_closed(self):
+        dot_root = self._copy_uniform_fleet(
+            Path(self.temp_dir) / "dot_incomplete",
+            layout="repository",
+            include_workloads=["networking"],
+        )
+        out_json = Path(self.temp_dir) / "dot_incomplete.json"
+        env = dict(os.environ)
+        env.pop("INFRAFLOW_FLEET_ROOT", None)
+        res = subprocess.run(
+            [
+                sys.executable,
+                str(REPO_ROOT / "scripts" / "generate-compliance-dashboard.py"),
+                "--manifest", str(self.manifest_path),
+                "--fleet-root", ".",
+                "--output-json", str(out_json),
+            ],
+            cwd=str(dot_root),
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("consumer-application", res.stderr)
+        self.assertIn("consumer-data-platform", res.stderr)
+        data = json.loads(out_json.read_text(encoding="utf-8"))
+        self.assertEqual(data["fleet_summary"]["fleet_selection_source"], "explicit_arg")
+        self.assertFalse(data["fleet_summary"]["fleet_is_complete"])
+
+    def test_35_cli_complete_uniform_fleet_with_default_threshold_succeeds(self):
+        out_json = Path(self.temp_dir) / "complete_default.json"
+        out_md = Path(self.temp_dir) / "complete_default.md"
+        out_html = Path(self.temp_dir) / "complete_default.html"
+        res = subprocess.run(
+            [
+                sys.executable,
+                str(REPO_ROOT / "scripts" / "generate-compliance-dashboard.py"),
+                "--manifest", str(self.manifest_path),
+                "--fleet-root", str(REPO_ROOT / "fixtures" / "consumers"),
+                "--output-json", str(out_json),
+                "--output-markdown", str(out_md),
+                "--output-html", str(out_html),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertTrue(out_json.is_file())
+        self.assertTrue(out_md.is_file())
+        self.assertTrue(out_html.is_file())
+        data = json.loads(out_json.read_text(encoding="utf-8"))
+        self.assertTrue(data["fleet_summary"]["fleet_is_complete"])
+        self.assertEqual(data["fleet_summary"]["missing_consumers"], [])
+
+        # Complete uniform fleet with degraded/NON_COMPLIANT score still succeeds when threshold enforcement is disabled (0.0)
+        degraded_root = Path(self.temp_dir) / "degraded_complete"
+        for cid in ("consumer-networking", "consumer-application", "consumer-data-platform"):
+            (degraded_root / cid).mkdir(parents=True, exist_ok=True)
+        degraded_json = Path(self.temp_dir) / "degraded_complete.json"
+        res_deg = subprocess.run(
+            [
+                sys.executable,
+                str(REPO_ROOT / "scripts" / "generate-compliance-dashboard.py"),
+                "--manifest", str(self.manifest_path),
+                "--fleet-root", str(degraded_root),
+                "--output-json", str(degraded_json),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res_deg.returncode, 0, res_deg.stdout + res_deg.stderr)
+        deg_data = json.loads(degraded_json.read_text(encoding="utf-8"))
+        self.assertTrue(deg_data["fleet_summary"]["fleet_is_complete"])
+        self.assertEqual(deg_data["fleet_summary"]["fleet_status"], "NON_COMPLIANT")
+
+    def test_36_cli_complete_fleet_below_configured_threshold_fails(self):
+        out_json = Path(self.temp_dir) / "complete_below_thresh.json"
+        out_md = Path(self.temp_dir) / "complete_below_thresh.md"
+        out_html = Path(self.temp_dir) / "complete_below_thresh.html"
+        res = subprocess.run(
+            [
+                sys.executable,
+                str(REPO_ROOT / "scripts" / "generate-compliance-dashboard.py"),
+                "--manifest", str(self.manifest_path),
+                "--fleet-root", str(REPO_ROOT / "fixtures" / "consumers"),
+                "--enforce-threshold", "95.0",
+                "--output-json", str(out_json),
+                "--output-markdown", str(out_md),
+                "--output-html", str(out_html),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("below mandatory threshold 95.0%", res.stderr)
+        self.assertTrue(out_json.is_file())
+        self.assertTrue(out_md.is_file())
+        self.assertTrue(out_html.is_file())
+        data = json.loads(out_json.read_text(encoding="utf-8"))
+        self.assertTrue(data["fleet_summary"]["fleet_is_complete"])
+        self.assertEqual(data["fleet_summary"]["missing_consumers"], [])
+
+    def test_37_cli_complete_fleet_above_configured_threshold_succeeds(self):
+        complete_repo_root = self._copy_uniform_fleet(
+            Path(self.temp_dir) / "complete_repo_layout",
+            layout="repository",
+        )
+        out_json = Path(self.temp_dir) / "complete_above_thresh.json"
+        res = subprocess.run(
+            [
+                sys.executable,
+                str(REPO_ROOT / "scripts" / "generate-compliance-dashboard.py"),
+                "--manifest", str(self.manifest_path),
+                "--fleet-root", str(complete_repo_root),
+                "--enforce-threshold", "85.0",
+                "--output-json", str(out_json),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        data = json.loads(out_json.read_text(encoding="utf-8"))
+        self.assertTrue(data["fleet_summary"]["fleet_is_complete"])
+        self.assertEqual(data["fleet_summary"]["fleet_layout"], "repository")
+        self.assertGreaterEqual(data["fleet_summary"]["fleet_compliance_score"], 85.0)
+
 
 if __name__ == "__main__":
     unittest.main()

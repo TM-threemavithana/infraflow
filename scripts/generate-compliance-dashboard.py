@@ -381,6 +381,8 @@ def generate_compliance_report(
 
     total_scores = [r["total_score"] for r in reports]
     fleet_score = round(sum(total_scores) / len(total_scores), 1) if total_scores else 0.0
+    missing_consumers = [r["consumer_id"] for r in reports if not r.get("exists_locally")]
+    fleet_is_complete = bool(selection.is_complete and not missing_consumers)
 
     if fleet_score >= 95.0:
         fleet_status = "COMPLIANT"
@@ -441,6 +443,10 @@ def generate_compliance_report(
             "compliant_consumers": sum(1 for r in reports if r["status"] == "COMPLIANT"),
             "warning_consumers": sum(1 for r in reports if r["status"] == "WARNING"),
             "non_compliant_consumers": sum(1 for r in reports if r["status"] == "NON_COMPLIANT"),
+            "missing_consumers": missing_consumers,
+            "fleet_layout": selection.layout,
+            "fleet_selection_source": selection.source,
+            "fleet_is_complete": fleet_is_complete,
             "fleet_compliance_score": fleet_score,
             "fleet_status": fleet_status,
         },
@@ -855,7 +861,10 @@ def main() -> int:
     args = parse_args()
 
     manifest_p = Path(args.manifest)
-    fleet_r = Path(args.fleet_root) if args.fleet_root else None
+    if args.fleet_root is not None and not str(args.fleet_root).strip():
+        sys.stderr.write("[ERROR] Compliance report generation failed: --fleet-root cannot be empty\n")
+        return 1
+    fleet_r = Path(args.fleet_root) if args.fleet_root is not None else None
     telemetry_p = Path(args.telemetry_path) if args.telemetry_path else None
     drift_d = Path(args.drift_dir) if args.drift_dir else None
     campaign_f = Path(args.campaign_file) if args.campaign_file else None
@@ -896,6 +905,7 @@ def main() -> int:
 
     # Print summary to console
     summary = report_data["fleet_summary"]
+    missing_consumers = summary.get("missing_consumers", [])
     print("\n" + "=" * 78)
     print(">>> InfraFlow Fleet Compliance Posture Summary")
     print("=" * 78)
@@ -904,7 +914,19 @@ def main() -> int:
     print(f"Total Registered Fleets: {summary['total_consumers']}")
     print(f"Compliant Fleets       : {summary['compliant_consumers']}")
     print(f"Warnings / Violations  : {summary['warning_consumers']} / {summary['non_compliant_consumers']}")
+    if missing_consumers:
+        print(f"Missing Consumers      : {', '.join(missing_consumers)}")
     print("=" * 78)
+
+    if not summary.get("fleet_is_complete", False) or missing_consumers:
+        missing_desc = ", ".join(missing_consumers) if missing_consumers else "unknown"
+        sys.stderr.write(
+            f"[FAILED] Incomplete fleet selection "
+            f"(source={summary.get('fleet_selection_source', 'unknown')}, "
+            f"layout={summary.get('fleet_layout', 'unknown')}): "
+            f"missing registered consumer(s): {missing_desc}\n"
+        )
+        return 1
 
     if args.enforce_threshold > 0.0:
         if summary["fleet_compliance_score"] < args.enforce_threshold:
