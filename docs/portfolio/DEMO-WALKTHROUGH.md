@@ -44,9 +44,9 @@ infraflow doctor
 
 **Expected Output (Sanitized Real Run):**
 ```text
-infraflow version 0.8.0 (commit: TM-threemavithana/infraflow)
+infraflow version 0.9.0 (commit: TM-threemavithana/infraflow)
 ==============================================================================
- InfraFlow Platform Diagnostic Engine (v0.8.0)
+ InfraFlow Platform Diagnostic Engine (v0.9.0)
 ==============================================================================
 [✔ PASS] Python Runtime (>= 3.10)
 [✔ PASS] Terraform CLI (>= 1.6.0)
@@ -218,7 +218,7 @@ Expected: exits non-zero (`1`), reports `NON_COMPLIANT`, and explicitly lists mi
 ## Beat 7 (6:15–7:00) — CI Quality Gates, Rollback & Clean Teardown
 
 Highlight the automated evidence enforced on `main` (GitHub Ruleset `28389602`):
-- **Python Test & Coverage Gate** ([`scripts/run-python-tests.py`](../../scripts/run-python-tests.py)): `886` tests across Python `3.10`–`3.12` (`0` skips), `76.60%` combined statement+branch coverage vs `>= 75%` fail-closed threshold.
+- **Python Test & Coverage Gate** ([`scripts/run-python-tests.py`](../../scripts/run-python-tests.py)): `887` tests across Python `3.10`–`3.12` (`0` skips), `76.60%` combined statement+branch coverage vs `>= 75%` fail-closed threshold.
 - **Supply Chain Integrity**: 4 hash-pinned lockfiles (`./scripts/lock-dependencies.sh --check`), `pip-audit --strict`, CycloneDX SBOM, `actionlint`, `zizmor`, and `gitleaks`.
 - **Transactional Rollback**: `infraflow upgrade -m config/fleet-manifest.yaml --fleet-root <fleet> --rollback` restores every consumer's `infraflow.config.yaml` and caller workflows to `rollback_sha` (`be51718f...`).
 

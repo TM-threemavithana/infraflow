@@ -1,7 +1,8 @@
 # InfraFlow — Platform Versioning, Pinning & Upgrade Policy
 
 > **Audience:** Platform Engineers, Repository Maintainers, and Security Auditors
-> **Current Release:** `v0.8.0` (Approved Fleet Target SHA: `77484547406bee062a58ab7a6c18b07d0ed45379`)
+> **Current Published Fleet Release:** `v0.8.0` (Approved Fleet Target SHA: `77484547406bee062a58ab7a6c18b07d0ed45379`)
+> **Prepared Release Candidate:** `0.9.0` (see [`docs/release-notes-v0.9.0.md`](../release-notes-v0.9.0.md); consumer SHA reconciliation occurs in Phase 9B after `v0.9.0` tag creation)
 > **Standard:** Semantic Versioning 2.0.0, Immutable 40-Character SHA Pinning
 
 ---

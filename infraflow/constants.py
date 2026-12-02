@@ -1,6 +1,6 @@
 """Shared constants and process exit codes for InfraFlow."""
 
-PLATFORM_VERSION = "0.8.0"
+PLATFORM_VERSION = "0.9.0"
 PLATFORM_CANONICAL_REF = "TM-threemavithana/infraflow"
 
 EXIT_OK = 0

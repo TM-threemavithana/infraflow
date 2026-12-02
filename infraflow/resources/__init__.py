@@ -24,8 +24,8 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-PLATFORM_VERSION = "0.8.0"
-CANONICAL_REF = "TM-threemavithana/infraflow"
+from infraflow.constants import PLATFORM_CANONICAL_REF as CANONICAL_REF, PLATFORM_VERSION
+
 RE_HEX_40 = re.compile(r"^[0-9a-f]{40}$")
 
 

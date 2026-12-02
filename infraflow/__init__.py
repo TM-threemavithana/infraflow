@@ -7,9 +7,11 @@ continuous state drift simulation, fleet upgrade lifecycle campaigns, and
 distributed state locking engine.
 """
 
-__version__ = "0.8.0"
+from infraflow.constants import PLATFORM_CANONICAL_REF, PLATFORM_VERSION
+
+__version__ = PLATFORM_VERSION
 __author__ = "InfraFlow Platform Engineering Team"
-__canonical_ref__ = "TM-threemavithana/infraflow"
+__canonical_ref__ = PLATFORM_CANONICAL_REF
 __license__ = "Apache-2.0"
 
 from infraflow.scaffold import ConsumerScaffolder, ScaffoldingError, ScaffoldingSecurityError

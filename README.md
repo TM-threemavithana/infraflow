@@ -23,7 +23,7 @@ Instead of allowing individual application and platform repositories to author a
 | **Engineering Problem Solved** | Eliminates CI/CD pipeline sprawl, long-lived cloud secrets in CI, unverified/tamperable Terraform plan files, silent multi-repo workflow drift, uncoordinated platform upgrades, and cloud-sandbox billing in CI. |
 | **Core Stack** | Python 3.10–3.12 (`pyyaml`, `cryptography`), Terraform `>= 1.6.0` (tested on `1.10.4` & `1.6.6`), OPA / Conftest, TFLint, Trivy, Actionlint, Zizmor, Gitleaks, SQLite, GitHub Actions `workflow_call` & Rulesets. |
 | **Key Security & SRE Capabilities** | 40-char SHA pinning; OIDC identity topologies (AWS/Azure/GCP); 213 Rego policy tests; Ed25519 + DSSE plan provenance; AES-256-GCM envelope encryption; SQLite replay ledger; single-host monotonic fencing (`LocalFSDriver`); semantic destruction blast-radius guards; canary-gated staged fleet upgrades & atomic rollback. |
-| **Verified Engineering Achievements** | **886 Python unit & adversarial tests** across Python 3.10–3.12 (**`76.60%` combined statement+branch coverage**, `>= 75%` fail-closed CI gate); **213 OPA/Conftest policy tests**; 4 hash-verified dependency lockfiles (`--require-hashes` + `pip-audit` + CycloneDX SBOM); active branch rulesets across platform + 3 upgraded consumer repositories; modular Phase 7 CLI architecture. |
+| **Verified Engineering Achievements** | **887 Python unit & adversarial tests** across Python 3.10–3.12 (**`76.60%` combined statement+branch coverage**, `>= 75%` fail-closed CI gate); **213 OPA/Conftest policy tests**; 4 hash-verified dependency lockfiles (`--require-hashes` + `pip-audit` + CycloneDX SBOM); active branch rulesets across platform + 3 upgraded consumer repositories; modular Phase 7 CLI architecture. |
 
 > [!NOTE]
 > **Cloud-Free Portfolio Scope Disclosure**: InfraFlow validates multi-cloud adapters, OIDC claim topologies, remote backend policies, plan attestation, distributed local locking, and fleet upgrades using Terraform `mock_provider` harnesses, offline state fixtures, and ephemeral software cryptographic keys. It has **not** been deployed to live, billable AWS, Azure, or GCP production accounts. See [Limitations and Production Readiness Boundaries](#limitations-and-production-readiness-boundaries).
@@ -212,10 +212,10 @@ Every pull request and `main` commit passes fail-closed CI checks (`InfraFlow Re
 
 | Test Harness / Gate | Measured CI Evidence | Scope & Enforcement | Status |
 |---|---|---|---|
-| **Python Unit & Adversarial Suite** | **886 Tests** (Python `3.10`, `3.11`, `3.12`) | Provenance signatures, envelope encryption, secret scanning, semantic destruction, `LocalFSDriver` multiprocessing locks, plan lifecycle replay ledger, packaging, CLI DAG modularization, fleet completeness & fail-closed gates | **PASS (0 skips / 0 errors)** |
+| **Python Unit & Adversarial Suite** | **887 Tests** (Python `3.10`, `3.11`, `3.12`) | Provenance signatures, envelope encryption, secret scanning, semantic destruction, `LocalFSDriver` multiprocessing locks, plan lifecycle replay ledger, packaging, CLI DAG modularization, fleet completeness & fail-closed gates | **PASS (0 skips / 0 errors)** |
 | **Python Combined Coverage Gate** | **76.60% Combined** (`79.97%` Stmts / `68.41%` Branches) | `coverage.py` over `infraflow/` and `scripts/` across `9,411` statements and `3,872` branches (omitting `tests/*` & helper runner); enforced **`>= 75.00%`** on Python 3.12 CI | **PASS (Gate `>= 75.00%`)** |
 | **OPA / Conftest Policy Suite** | **213 Tests** | AWS/Azure/GCP resource security, backend encryption/locking, naming/tags, critical-resource deletion & replacement blocking | **PASS (213/213)** |
-| **Standalone Packaging Matrix** | **46 Packaging Tests** (`3.10`, `3.11`, `3.12`) | Offline `build` wheel & sdist contents, isolated venv install (runtime-only deps), outside-repo `infraflow` CLI execution | **PASS** |
+| **Standalone Packaging Matrix** | **47 Packaging Tests** (`3.10`, `3.11`, `3.12`) | Offline `build` wheel & sdist contents, isolated venv install (runtime-only deps), outside-repo `infraflow` CLI execution | **PASS** |
 | **Supply Chain, Workflows & Secrets** | **Clean** | `./scripts/lock-dependencies.sh --check`, `pip-audit --strict` (all 4 lockfiles), CycloneDX SBOM, `actionlint`, `zizmor`, `gitleaks` | **PASS (0 CVEs / 0 leaks)** |
 | **Terraform Module Validation** | **5 Example Suites** | `terraform init -backend=false`, `terraform validate`, native `terraform test` across [`examples/`](examples/) | **PASS** |
 
@@ -293,7 +293,7 @@ gitleaks detect --source . --verbose
 ├── requirements/                  # Hash-locked build, runtime, dev & lock requirements + .in sources
 ├── scripts/                       # Standalone CI verification, encryption, replay ledger & fleet scripts
 ├── templates/                     # Consumer repository onboarding template files
-├── tests/                         # 886 Python unit, integration & adversarial regression tests
+├── tests/                         # 887 Python unit, integration & adversarial regression tests
 ├── CONTRIBUTING.md                # Contributor safety invariants & local gate instructions
 ├── LICENSE                        # Apache License 2.0
 ├── pyproject.toml                 # PEP 517/621 package metadata, console entrypoint & coverage config
@@ -310,7 +310,7 @@ gitleaks detect --source . --verbose
 | **Architecture & Diagrams** | [`docs/architecture/DIAGRAMS.md`](docs/architecture/DIAGRAMS.md) · [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md) · [`docs/architecture/PHASE7-MODULARIZATION-AND-PORTABILITY.md`](docs/architecture/PHASE7-MODULARIZATION-AND-PORTABILITY.md) · [`docs/architecture/ADAPTERS.md`](docs/architecture/ADAPTERS.md) · [`docs/architecture/G10-CLI-ARCHITECTURE.md`](docs/architecture/G10-CLI-ARCHITECTURE.md) · [`docs/architecture/G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md`](docs/architecture/G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md) |
 | **Developer Usage & Onboarding** | [`docs/usage/CLI-GUIDE.md`](docs/usage/CLI-GUIDE.md) · [`docs/usage/CONSUMER-ONBOARDING.md`](docs/usage/CONSUMER-ONBOARDING.md) · [`docs/adoption/CONSUMER-ONBOARDING-GUIDE.md`](docs/adoption/CONSUMER-ONBOARDING-GUIDE.md) · [`docs/adoption/FLEET-UPGRADE-RUNBOOK.md`](docs/adoption/FLEET-UPGRADE-RUNBOOK.md) · [`docs/adoption/PLATFORM-VERSIONING-AND-UPGRADES.md`](docs/adoption/PLATFORM-VERSIONING-AND-UPGRADES.md) |
 | **Security & Operations** | [`docs/security/security-architecture.md`](docs/security/security-architecture.md) · [`docs/security/threat-model.md`](docs/security/threat-model.md) · [`docs/security/G06-PLAN-LIFECYCLE.md`](docs/security/G06-PLAN-LIFECYCLE.md) · [`docs/security/G06-PLAN-ENCRYPTION.md`](docs/security/G06-PLAN-ENCRYPTION.md) · [`docs/security/G10-CONSUMER-SECURITY.md`](docs/security/G10-CONSUMER-SECURITY.md) · [`docs/operations/G09-OPERATIONAL-MATURITY-VERIFICATION.md`](docs/operations/G09-OPERATIONAL-MATURITY-VERIFICATION.md) |
-| **Milestones, Releases & Evidence** | [`docs/architecture/MILESTONES.md`](docs/architecture/MILESTONES.md) · [`docs/release-notes-v0.8.0.md`](docs/release-notes-v0.8.0.md) · [`docs/release-notes-v0.7.0.md`](docs/release-notes-v0.7.0.md) · [`docs/evidence/`](docs/evidence/) |
+| **Milestones, Releases & Evidence** | [`CHANGELOG.md`](CHANGELOG.md) · [`docs/release-notes-v0.9.0.md`](docs/release-notes-v0.9.0.md) · [`docs/release-notes-v0.8.0.md`](docs/release-notes-v0.8.0.md) · [`docs/release-notes-v0.7.0.md`](docs/release-notes-v0.7.0.md) · [`docs/architecture/MILESTONES.md`](docs/architecture/MILESTONES.md) · [`docs/evidence/`](docs/evidence/) |
 
 ---
 
@@ -334,7 +334,7 @@ gitleaks detect --source . --verbose
 
 ## Roadmap, Contributing, and License
 
-- **Completed**: Milestones `G01`–`G10.5.1` (Core CI/CD, DevSecOps Gates, Plan Attestation/Encryption/Replay, Multi-Cloud Adapters, Multi-Repo Adoption, Operational Maturity G09, Unified CLI & Distributed Local Locking G10, plus `v0.9.0` Phases 1–7 hardening and architecture modularization). Current published release: [`v0.8.0`](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.8.0).
+- **Completed**: Milestones `G01`–`G10.5.1` (Core CI/CD, DevSecOps Gates, Plan Attestation/Encryption/Replay, Multi-Cloud Adapters, Multi-Repo Adoption, Operational Maturity G09, Unified CLI & Distributed Local Locking G10, plus `v0.9.0` hardening, modularization, and release preparation). Package version prepared: `0.9.0` ([`docs/release-notes-v0.9.0.md`](docs/release-notes-v0.9.0.md), [`CHANGELOG.md`](CHANGELOG.md)); current published GitHub release: [`v0.8.0`](https://github.com/TM-threemavithana/infraflow/releases/tag/v0.8.0).
 - **Future Horizons (Post-`v0.9.0`)**: Cloud-backed distributed lock drivers (`DynamoDB`, `Azure Blob Lease`, `GCS Preconditions`) for cross-runner locking, external durable replay ledger storage, and live-account integration harnesses.
 - **Contributing**: See [`CONTRIBUTING.md`](CONTRIBUTING.md) for local quality gate expectations and security invariants.
 - **License**: Apache License, Version 2.0 — see [`LICENSE`](LICENSE).

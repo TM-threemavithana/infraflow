@@ -49,6 +49,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 import venv
 import zipfile
 from pathlib import Path
@@ -262,12 +263,12 @@ class TestStandalonePackaging(unittest.TestCase):
     def test_01_build_wheel_success(self):
         """Test 1: Standard wheel package builds cleanly with expected naming."""
         self.assertTrue(self.wheel_path.is_file(), f"Wheel file missing: {self.wheel_path}")
-        self.assertTrue(self.wheel_path.name.startswith("infraflow-0.8.0-py3-none-any"))
+        self.assertTrue(self.wheel_path.name.startswith("infraflow-0.9.0-py3-none-any"))
 
     def test_02_build_sdist_success(self):
         """Test 2: Standard source distribution archive builds cleanly."""
         self.assertTrue(self.sdist_path.is_file(), f"Sdist archive missing: {self.sdist_path}")
-        self.assertTrue(self.sdist_path.name.startswith("infraflow-0.8.0.tar.gz"))
+        self.assertTrue(self.sdist_path.name.startswith("infraflow-0.9.0.tar.gz"))
 
     # --------------------------------------------------------------------------
     # Tests 3 - 8: Wheel Content Verification
@@ -346,7 +347,7 @@ class TestStandalonePackaging(unittest.TestCase):
             self.assertIn("infraflow/resources/build_metadata.json", namelist)
             meta_content = zf.read("infraflow/resources/build_metadata.json").decode("utf-8")
             meta = json.loads(meta_content)
-            self.assertEqual(meta.get("platform_version"), "0.8.0")
+            self.assertEqual(meta.get("platform_version"), "0.9.0")
             self.assertIn("git_commit", meta)
             self.assertRegex(meta["git_commit"], r"^[0-9a-f]{40}$")
 
@@ -357,7 +358,7 @@ class TestStandalonePackaging(unittest.TestCase):
         """Test 9: Sdist archive contains all canonical top-level directories and configuration."""
         with tarfile.open(self.sdist_path, "r:gz") as tar:
             names = tar.getnames()
-            prefix = f"infraflow-0.8.0"
+            prefix = f"infraflow-0.9.0"
             essential_sdist_files = [
                 f"{prefix}/setup.py",
                 f"{prefix}/pyproject.toml",
@@ -399,7 +400,7 @@ class TestStandalonePackaging(unittest.TestCase):
     def test_11_cli_version_outside_repo(self):
         """Test 11: infraflow --version runs outside repository with stripped environment."""
         res = self._run_cli(["--version"], expect_returncode=0)
-        self.assertIn("infraflow version 0.8.0", res.stdout)
+        self.assertIn("infraflow version 0.9.0", res.stdout)
 
     def test_12_cli_help_outside_repo(self):
         """Test 12: infraflow --help lists all 7 subcommands outside repository."""
@@ -650,7 +651,7 @@ class TestStandalonePackaging(unittest.TestCase):
 
         # 1. Version
         res = self._run_sdist_cli(["--version"], expect_returncode=0)
-        self.assertIn("0.8.0", res.stdout)
+        self.assertIn("0.9.0", res.stdout)
 
         # 2. Help
         res = self._run_sdist_cli(["--help"], expect_returncode=0)
@@ -1265,6 +1266,73 @@ class TestStandalonePackaging(unittest.TestCase):
         res_up = self._run_sdist_cli(["upgrade", "--plan", "--json"], expect_returncode=0)
         data_up = json.loads(res_up.stdout)
         self.assertIn("candidate_sha", data_up)
+
+    def test_47_release_version_metadata_and_cache_identity_consistency(self):
+        """Test 47: Release metadata and cache identities stay synchronized on 0.9.0 across wheel, sdist, and CLIs."""
+        expected_version = "0.9.0"
+
+        # 1. Inspect wheel METADATA and installed distribution metadata
+        with zipfile.ZipFile(self.wheel_path, "r") as zf:
+            metadata_members = [n for n in zf.namelist() if n.endswith(".dist-info/METADATA")]
+            self.assertEqual(len(metadata_members), 1, f"Unexpected wheel METADATA entries: {metadata_members}")
+            wheel_metadata = zf.read(metadata_members[0]).decode("utf-8")
+            self.assertIn(f"Version: {expected_version}", wheel_metadata)
+
+        # 2. Inspect sdist top-level and egg-info PKG-INFO entries
+        with tarfile.open(self.sdist_path, "r:gz") as tf:
+            top_pkg_info = [m for m in tf.getmembers() if m.name == f"infraflow-{expected_version}/PKG-INFO"]
+            egg_pkg_info = [m for m in tf.getmembers() if m.name == f"infraflow-{expected_version}/infraflow.egg-info/PKG-INFO"]
+            self.assertEqual(len(top_pkg_info), 1, "Missing top-level sdist PKG-INFO")
+            self.assertEqual(len(egg_pkg_info), 1, "Missing egg-info PKG-INFO in sdist")
+            for member in (top_pkg_info[0], egg_pkg_info[0]):
+                sdist_pkg_info = tf.extractfile(member).read().decode("utf-8")
+                self.assertIn(f"Version: {expected_version}", sdist_pkg_info, f"Version mismatch in {member.name}")
+
+        # 3. Verify importlib.metadata and runtime constants inside both isolated venvs outside repo
+        probe = (
+            "import importlib.metadata, json, infraflow, infraflow.constants as c, infraflow.resources as r; "
+            "print(json.dumps({"
+            "'dist': importlib.metadata.version('infraflow'), "
+            "'pkg': infraflow.__version__, "
+            "'const': c.PLATFORM_VERSION, "
+            "'res': r.PLATFORM_VERSION, "
+            "'cache_id': r.get_resource_cache_identity('scripts')"
+            "}))"
+        )
+        for label, py_exe in [("wheel", self.venv_python), ("sdist", self.sdist_python)]:
+            res = subprocess.run(
+                [str(py_exe), "-c", probe],
+                cwd=str(self.external_run_dir),
+                capture_output=True,
+                text=True,
+                env=self.clean_env,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"{label} python probe failed:\n{res.stderr}")
+            data = json.loads(res.stdout)
+            self.assertEqual(data["dist"], expected_version, f"{label} dist metadata mismatch")
+            self.assertEqual(data["pkg"], expected_version, f"{label} package __version__ mismatch")
+            self.assertEqual(data["const"], expected_version, f"{label} constants version mismatch")
+            self.assertEqual(data["res"], expected_version, f"{label} resources version mismatch")
+            self.assertTrue(data["cache_id"].startswith(f"{expected_version}-"), f"{label} cache_id mismatch: {data['cache_id']}")
+
+        # 4. Verify wheel & sdist CLI --version and doctor --json agree on 0.9.0
+        for runner in (self._run_cli, self._run_sdist_cli):
+            ver_res = runner(["--version"], expect_returncode=0)
+            self.assertIn(f"infraflow version {expected_version}", ver_res.stdout)
+            doc_res = runner(["doctor", "--json"], expect_returncode=0)
+            self.assertEqual(json.loads(doc_res.stdout).get("platform_version"), expected_version)
+
+        # 5. Verify resource cache identity distinguishes versions and 40-char hex SHAs
+        import infraflow.resources as repo_resources
+        sha_40 = "a" * 40
+        with mock.patch.dict(os.environ, {"INFRAFLOW_PLATFORM_SHA": sha_40}, clear=False):
+            id_v09 = repo_resources.get_resource_cache_identity("scripts")
+            with mock.patch.object(repo_resources, "PLATFORM_VERSION", "0.8.0"):
+                id_v08 = repo_resources.get_resource_cache_identity("scripts")
+            self.assertEqual(id_v09, f"0.9.0-{sha_40}")
+            self.assertEqual(id_v08, f"0.8.0-{sha_40}")
+            self.assertNotEqual(id_v09, id_v08)
 
 
 if __name__ == "__main__":
