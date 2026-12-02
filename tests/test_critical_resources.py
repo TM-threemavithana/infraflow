@@ -55,7 +55,14 @@ class TestSemanticDestructionAdversarial(unittest.TestCase):
         self.tmp_dir = tempfile.mkdtemp(prefix="infraflow-destruction-test-")
         self.tmp_path = Path(self.tmp_dir)
         self.policy_file = REPO_ROOT / "policies" / "common" / "critical_resources.rego"
-        self.conftest_bin = Path(os.environ.get("HOME", "/home/tharuka")) / ".local" / "bin" / "conftest"
+        import shutil
+
+        conftest_found = (
+            os.environ.get("INFRAFLOW_CONFTEST_BIN")
+            or shutil.which("conftest")
+            or str(Path.home() / ".local" / "bin" / "conftest")
+        )
+        self.conftest_bin = Path(conftest_found)
         if not self.conftest_bin.exists():
             self.conftest_bin = Path("conftest")
 

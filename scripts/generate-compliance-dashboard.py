@@ -357,9 +357,19 @@ def generate_compliance_report(
                 break
 
         if not chosen_path and (fleet_root == Path(".") or str(fleet_root) == "."):
-            cand4 = Path(f"/home/tharuka/projects/{repo_name}")
-            if cand4.is_dir():
-                chosen_path = cand4
+            fallback_candidates = []
+            env_fleet = os.environ.get("INFRAFLOW_FLEET_ROOT")
+            if env_fleet:
+                fallback_candidates.append(Path(env_fleet).expanduser().resolve() / repo_name)
+            script_repo_root = Path(__file__).resolve().parent.parent
+            fallback_candidates.extend([
+                script_repo_root.parent / repo_name,
+                script_repo_root / "fixtures" / "consumers" / (c.get("workload_type") or ""),
+            ])
+            for cand in fallback_candidates:
+                if cand.is_dir():
+                    chosen_path = cand
+                    break
 
         # Check for per-consumer drift report if drift_dir provided
         consumer_drift_report = None

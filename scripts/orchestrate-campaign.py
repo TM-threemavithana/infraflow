@@ -148,10 +148,25 @@ def resolve_consumer_path(consumer: Dict[str, Any], fleet_root: Path) -> Optiona
     candidates = [
         fleet_root / repo_name,
         fleet_root / cid,
-        fleet_root / "fixtures" / "consumers" / w_type,
-        Path(f"/home/tharuka/projects/{repo_name}"),
-        Path(f"/home/tharuka/projects/{cid}"),
     ]
+    if w_type:
+        candidates.extend([
+            fleet_root / w_type,
+            fleet_root / "fixtures" / "consumers" / w_type,
+        ])
+    env_fleet = os.environ.get("INFRAFLOW_FLEET_ROOT")
+    if env_fleet:
+        env_root = Path(env_fleet).expanduser().resolve()
+        candidates.extend([env_root / repo_name, env_root / cid])
+
+    if fleet_root == Path(".") or str(fleet_root) == ".":
+        repo_parent = Path(__file__).resolve().parent.parent.parent
+        candidates.extend([
+            repo_parent / repo_name,
+            repo_parent / cid,
+        ])
+        if w_type:
+            candidates.append(Path(__file__).resolve().parent.parent / "fixtures" / "consumers" / w_type)
 
     for cand in candidates:
         if cand.is_dir() and not os.path.islink(cand):

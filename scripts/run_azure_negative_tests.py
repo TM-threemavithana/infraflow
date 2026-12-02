@@ -55,13 +55,16 @@ import yaml
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# Discover platform directory (CI checkout in .infraflow-platform or local sibling)
-if os.path.isdir(os.path.join(REPO_ROOT, ".infraflow-platform")):
+# Discover platform directory (env override, CI checkout in .infraflow-platform, local repo, or sibling checkout)
+_env_platform = os.environ.get("INFRAFLOW_PLATFORM_DIR") or os.environ.get("INFRAFLOW_REPO_ROOT")
+if _env_platform and os.path.isdir(_env_platform):
+    PLATFORM_DIR = os.path.abspath(_env_platform)
+elif os.path.isdir(os.path.join(REPO_ROOT, ".infraflow-platform")):
     PLATFORM_DIR = os.path.join(REPO_ROOT, ".infraflow-platform")
+elif os.path.isfile(os.path.join(REPO_ROOT, ".github", "workflows", "reusable-tf-azure.yml")):
+    PLATFORM_DIR = REPO_ROOT
 elif os.path.isdir(os.path.abspath(os.path.join(REPO_ROOT, "..", "infraflow"))):
     PLATFORM_DIR = os.path.abspath(os.path.join(REPO_ROOT, "..", "infraflow"))
-elif os.path.isdir("/home/tharuka/projects/infraflow"):
-    PLATFORM_DIR = "/home/tharuka/projects/infraflow"
 else:
     raise RuntimeError(f"Cannot locate platform repository from {REPO_ROOT}")
 
@@ -86,8 +89,8 @@ GUARD_SCRIPT = val_steps["guard"]
 
 def get_conftest_bin():
     candidates = [
+        os.environ.get("INFRAFLOW_CONFTEST_BIN"),
         shutil.which("conftest"),
-        "/home/tharuka/.local/bin/conftest",
         os.path.expanduser("~/.local/bin/conftest"),
         "/usr/local/bin/conftest",
         "/usr/bin/conftest",

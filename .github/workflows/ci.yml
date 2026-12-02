@@ -198,20 +198,6 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: "Setup Local Test Fixture Paths"
-        run: |
-          set -euo pipefail
-          echo "::group::Configuring Local Fixture Paths for Integration Tests"
-          sudo mkdir -p /home/tharuka/projects
-          sudo cp -r "${GITHUB_WORKSPACE}/fixtures/consumers/networking" /home/tharuka/projects/infraflow-consumer-networking
-          sudo cp -r "${GITHUB_WORKSPACE}/fixtures/consumers/application" /home/tharuka/projects/infraflow-consumer-application
-          sudo cp -r "${GITHUB_WORKSPACE}/fixtures/consumers/data-platform" /home/tharuka/projects/infraflow-consumer-data-platform
-          sudo cp -r "${GITHUB_WORKSPACE}/fixtures/consumers/networking" /home/tharuka/projects/consumer-networking
-          sudo cp -r "${GITHUB_WORKSPACE}/fixtures/consumers/application" /home/tharuka/projects/consumer-application
-          sudo cp -r "${GITHUB_WORKSPACE}/fixtures/consumers/data-platform" /home/tharuka/projects/consumer-data-platform
-          sudo chown -R "$(id -u):$(id -g)" /home/tharuka/projects
-          echo "::endgroup::"
-
       - name: "Setup HashiCorp Terraform (${{ env.TERRAFORM_VERSION }})"
         uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
@@ -423,7 +409,21 @@ jobs:
               sys.exit('No wheel found in dist/')
           with zipfile.ZipFile(wheels[0], 'r') as zf:
               names = zf.namelist()
-              for m in ['infraflow/__init__.py', 'infraflow/cli.py', 'infraflow/locking.py', 'infraflow/registrar.py', 'infraflow/scaffold.py', 'infraflow/scanner.py']:
+              for m in [
+                  'infraflow/__init__.py',
+                  'infraflow/cli.py',
+                  'infraflow/commands.py',
+                  'infraflow/constants.py',
+                  'infraflow/doctor.py',
+                  'infraflow/environment.py',
+                  'infraflow/locking.py',
+                  'infraflow/policy_enhancer.py',
+                  'infraflow/registrar.py',
+                  'infraflow/sanitization.py',
+                  'infraflow/scaffold.py',
+                  'infraflow/scanner.py',
+                  'infraflow/terminal.py',
+              ]:
                   assert m in names, f'Missing core module: {m}'
               assert 'infraflow/resources/build_metadata.json' in names, 'Missing build metadata'
               assert 'infraflow/resources/config/fleet-manifest.yaml' in names, 'Missing fleet manifest'

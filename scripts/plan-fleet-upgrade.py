@@ -532,7 +532,51 @@ def apply_consumer_upgrade(
     return True, logs
 
 
+def resolve_default_platform_dir() -> Path:
+    """Discovers the InfraFlow platform repository root portably."""
+    for var in ("INFRAFLOW_PLATFORM_DIR", "INFRAFLOW_REPO_ROOT"):
+        env_val = os.environ.get(var)
+        if env_val:
+            cand = Path(env_val).expanduser().resolve()
+            if cand.is_dir():
+                return cand
+    script_root = Path(__file__).resolve().parent.parent
+    if (script_root / "config" / "fleet-manifest.yaml").is_file() or (script_root / ".github" / "workflows").is_dir():
+        return script_root
+    return Path.cwd().resolve()
+
+
+def resolve_consumer_repo_path(
+    fleet_root: Optional[Path], platform_dir: Path, consumer: Dict[str, Any]
+) -> Path:
+    """Resolves a consumer checkout or fixture directory for upgrade planning."""
+    repo_name = consumer["repository"].split("/")[-1]
+    if fleet_root is not None:
+        return fleet_root / repo_name
+
+    env_fleet = os.environ.get("INFRAFLOW_FLEET_ROOT")
+    if env_fleet:
+        env_dir = Path(env_fleet).expanduser().resolve()
+        if (env_dir / repo_name).is_dir():
+            return env_dir / repo_name
+        if (env_dir / consumer.get("consumer_id", "")).is_dir():
+            return env_dir / consumer["consumer_id"]
+
+    sibling_cand = platform_dir.parent / repo_name
+    if sibling_cand.is_dir():
+        return sibling_cand
+
+    workload = consumer.get("workload_type") or ""
+    if workload:
+        fixture_cand = platform_dir / "fixtures" / "consumers" / workload
+        if fixture_cand.is_dir():
+            return fixture_cand
+
+    return sibling_cand
+
+
 def main():
+    default_platform = resolve_default_platform_dir()
     parser = argparse.ArgumentParser(
         description="InfraFlow Fleet Upgrade Planner, Drift Detector & Rollback Orchestrator",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -547,13 +591,13 @@ def main():
     parser.add_argument(
         "--fleet-root",
         type=Path,
-        default=Path("/home/tharuka/projects"),
-        help="Root directory containing cloned consumer repositories",
+        default=None,
+        help="Root directory containing cloned consumer repositories (default: env INFRAFLOW_FLEET_ROOT or auto-detected sibling/fixture root)",
     )
     parser.add_argument(
         "--platform-dir",
         type=Path,
-        default=Path("/home/tharuka/projects/infraflow"),
+        default=default_platform,
         help="Path to InfraFlow platform repository",
     )
     parser.add_argument(
@@ -638,8 +682,7 @@ def main():
     has_drift = False
 
     for c in manifest["consumers"]:
-        repo_name = c["repository"].split("/")[-1]
-        repo_path = args.fleet_root / repo_name
+        repo_path = resolve_consumer_repo_path(args.fleet_root, args.platform_dir, c)
         report = inspect_consumer_repo(repo_path, c)
         if report["drift_detected"]:
             has_drift = True
@@ -739,8 +782,7 @@ def main():
             if target_stage == "progressive" and role != "progressive":
                 continue
 
-            repo_name = c["repository"].split("/")[-1]
-            repo_path = args.fleet_root / repo_name
+            repo_path = resolve_consumer_repo_path(args.fleet_root, args.platform_dir, c)
             target_sha = c["rollback_sha"] if is_rollback else c["target_sha"]
 
             ok, logs = apply_consumer_upgrade(repo_path, target_sha, is_rollback=is_rollback)
