@@ -1,73 +1,83 @@
 # Contributing to InfraFlow
 
-Thank you for your interest in contributing to **InfraFlow**! We welcome community contributions, bug fixes, documentation improvements, and architecture enhancements.
+Thank you for contributing to **InfraFlow**! Every contribution—code, policy rule, workflow update, or documentation improvement—must preserve InfraFlow's core security and cloud-free guarantees.
 
 ---
 
-## 1. Code of Conduct & Core Principles
+## 1. Core Engineering & Safety Invariants
 
-All contributors are expected to uphold respectful, inclusive, and professional collaboration.
-
-### Invariant Safety Principles:
-1. **Zero Cloud Spending ($0.00)**: All workflows, adapters, tests, and verifications must execute locally or in CI without requiring live cloud credentials or incurring billing.
-2. **Zero Automated Destructive Remediation**: Drift detection, security auditing, and compliance scoring must remain strictly read-only simulations. Destructive resource remediation is strictly blocked.
-3. **Supply Chain Immutability**: All external GitHub Action references and consumer platform references must be pinned to immutable 40-character commit SHAs. Mutable tags (`@v1`, `@main`) are strictly rejected.
-4. **Least Privilege**: Workflows and local scripts must require minimal permissions (`contents: read`).
-5. **Deterministic Verification**: All scripts, cryptographic digests, and reports must produce deterministic outputs.
+1. **Zero Cloud Spending (\$0.00)**: All tests, adapters, and verification suites must execute locally and in GitHub Actions without live cloud credentials or billable resources.
+2. **Read-Only Automated Governance**: Compliance scoring, drift simulation, and fleet auditing report posture without performing destructive automated cloud remediation.
+3. **Immutable SHA Pinning**: External GitHub Actions and consumer reusable workflow references must pin 40-character commit SHAs. Mutable tags (`@v1`, `@main`) are rejected.
+4. **Least-Privilege Permissions & Fail-Closed Paths**: Workflows default to `contents: read`; Python tooling rejects symlinks and path traversals and never runs subprocesses with `shell=True`.
+5. **Reproducible Dependencies**: Runtime, dev, build, and lock-tool dependencies are hash-pinned under [`requirements/`](requirements/) via `pip-compile --generate-hashes`.
 
 ---
 
 ## 2. Local Development & Toolchain Setup
 
-### Prerequisites
-- **Operating System**: Linux, macOS, or Windows WSL2 (Ubuntu 22.04+ recommended)
-- **Python**: 3.10+ (standard library only for core runtime; `PyYAML` optional)
-- **Terraform**: 1.6.0+ (Terraform 1.10+ recommended)
-- **Linters & Auditing Tools**:
-  - `actionlint` (GitHub Actions workflow linter)
-  - `zizmor` (CI/CD security auditor)
-  - `shellcheck` (Bash script linter)
-  - `conftest` (OPA / Rego policy engine)
-  - `tflint` (Terraform linter)
-  - `trivy` (IaC vulnerability scanner)
-  - `gitleaks` (Secret scanner)
+### Required Python Environment
+- **Python**: `3.10`, `3.11`, or `3.12`
+- **Core Runtime Dependencies**: 4 direct dependencies declared in [`pyproject.toml`](pyproject.toml) (`PyYAML`, `cryptography`, `pycparser`, `typing-extensions`), resolved with transitive `cffi` into **5 total hash-locked packages** in [`requirements/runtime.txt`](requirements/runtime.txt)
+- **Dev/Build/Audit Tooling**: Locked in [`requirements/dev.txt`](requirements/dev.txt), [`requirements/build.txt`](requirements/build.txt), and [`requirements/lock.txt`](requirements/lock.txt)
+
+```bash
+# Linux / macOS / WSL2
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install --require-hashes -r requirements/dev.txt -r requirements/build.txt -r requirements/lock.txt
+python3 -m pip install --no-deps --no-build-isolation -e .
+
+# Minimal runtime-only editable install:
+# python3 -m pip install --require-hashes -r requirements/build.txt -r requirements/runtime.txt
+# python3 -m pip install --no-deps --no-build-isolation -e .
+```
+On Windows PowerShell, activate via `.\.venv\Scripts\Activate.ps1` and run the same `python -m pip install ...` commands (or `python -m pip install -e .` as an unpinned alternative).
+
+### Required / Recommended External Binaries
+Check availability cleanly with `infraflow doctor`:
+- `terraform` (`>= 1.6.0`, `1.10.4` recommended) and `git` (`>= 2.0`)
+- Policy & static security tools: `conftest`, `opa`, `tflint`, `trivy`
+- CI & secret audit tools: `actionlint`, `zizmor`, `gitleaks`, `shellcheck`
 
 ---
 
 ## 3. Local Verification Suite
 
-Before submitting a Pull Request, all local quality gates must pass cleanly:
+Before opening a Pull Request, run the relevant verification gates:
 
 ```bash
-# 1. Run full Python test suite (535+ tests)
-python3 -m unittest discover -s tests -p 'test_*.py'
+# 1. Full Python regression suite + fail-closed zero-skip accounting + >= 75.0% combined coverage
+python3 scripts/run-python-tests.py --tests-dir tests --reports-dir reports --coverage --min-coverage 75.0
 
-# 2. Run OPA Rego policy tests (194 tests)
-conftest verify --policy policies
+# 2. OPA / Rego enterprise policy tests (213 tests)
+opa test policies/
+conftest verify --policy policies/
 
-# 3. Run complete platform quality gates (407 checks)
-./scripts/validate-local.sh
+# 3. Standalone packaging verification (wheel & sdist)
+python3 -m unittest -v tests/test_standalone_packaging.py
 
-# 4. Run CI workflow linters
+# 4. Lockfile freshness & dependency CVE audit
+./scripts/lock-dependencies.sh --check
+pip-audit -r requirements/runtime.txt --strict --disable-pip
+
+# 5. Workflow linting, security audit, and secret scan
 actionlint
 zizmor -c .zizmor.yml --min-severity medium .github/workflows
+gitleaks detect --source . --verbose
 ```
 
 ---
 
 ## 4. Submitting a Pull Request
 
-1. **Fork & Branch**: Create a feature branch from `main` or the active feature branch (e.g. `feature/your-feature-name`).
-2. **Commit Conventions**: Use [Conventional Commits](https://www.conventionalcommits.org/):
-   - `feat(...)`: New platform capabilities or tools.
-   - `fix(...)`: Bug fixes or security remediations.
-   - `docs(...)`: Documentation and architectural updates.
-   - `test(...)`: Unit, integration, or adversarial test additions.
-3. **Evidence & Documentation**: Any architectural change or new milestone must update `docs/architecture/MILESTONES.md` and provide an accompanying evidence report under `docs/evidence/`.
-4. **Quality Gates**: Ensure `validate-local.sh` passes 100% (407/407 checks) with clean git status.
+1. **Branching**: Create a focused feature branch from `main` (never commit directly to `main`, which is protected by Ruleset `28389602`).
+2. **Conventional Commits**: Use clear prefixes (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`).
+3. **Documentation & Accuracy**: Keep [`README.md`](README.md) metrics, CLI guides under [`docs/usage/`](docs/usage/), and relative Markdown links synchronized with actual behavior. Verify `git diff --check` is clean.
+4. **Evidence Preservation**: Avoid altering historical timestamped audit reports under `docs/evidence/` except when repairing broken local path references.
 
 ---
 
 ## 5. Security Vulnerabilities
 
-If you discover a security vulnerability or potential credential leak, please do **NOT** open a public issue. Contact the platform maintainers directly or submit a private security advisory through GitHub.
+Do **not** open a public GitHub issue for suspected security vulnerabilities or credential exposures. Contact repository maintainers privately or submit a private GitHub Security Advisory.

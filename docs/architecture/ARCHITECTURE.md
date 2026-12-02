@@ -1,21 +1,26 @@
 # InfraFlow — System Architecture & Workflow Design
 
-## 1. System Vision & Architecture
+## 1. System Vision & Four-Tier Architecture
 
-**InfraFlow** is an enterprise-grade, reusable infrastructure delivery platform designed to provide a unified, secure CI/CD core across distributed engineering teams and multi-cloud environments.
+**InfraFlow** is an enterprise-pattern, reusable infrastructure delivery platform designed to provide a unified, security-governed CI/CD and fleet governance core across distributed repositories and multi-cloud adapters—operating locally and in CI with \$0.00 cloud expenditure.
 
-Rather than duplicating GitHub Actions YAML pipelines across dozens of repositories, InfraFlow separates concerns into a **Two-Tier Architecture**:
+Initially introduced as a Two-Tier validation pipeline, InfraFlow now spans **Four Cohesive Tiers** (visualized across six dedicated diagrams in [`DIAGRAMS.md`](DIAGRAMS.md)):
 
-1. **Tier 1 — Reusable Provider-Neutral CI/CD Core (`reusable-tf-validate.yml`)**:
-   - Manages source checkout, toolchain installation, syntax linting, static validation, unit testing, and status reporting.
-   - Operates with zero cloud credentials, zero cloud dependencies, and minimum permissions (`contents: read`).
-   - Fast, deterministic, and identical across local developer workstations and remote CI runners.
+1. **Tier 1 — Reusable Provider-Neutral CI/CD Core ([`reusable-tf-validate.yml`](../../.github/workflows/reusable-tf-validate.yml), [`reusable-tf-security.yml`](../../.github/workflows/reusable-tf-security.yml), [`reusable-tf-plan.yml`](../../.github/workflows/reusable-tf-plan.yml), [`reusable-tf-apply.yml`](../../.github/workflows/reusable-tf-apply.yml))**:
+   - Manages source checkout, toolchain installation, formatting, syntax validation, `.tftest.hcl` execution, static scanning (TFLint, Trivy, Zizmor), speculative planning, OPA Conftest evaluation (`213` Rego tests), Ed25519 DSSE plan provenance, AES-256-GCM envelope encryption, SQLite replay protection, and single-host `LocalFSDriver` state locking.
+   - Operates with minimum default permissions (`contents: read`) and \$0.00 cloud spend in offline/mock verification mode.
 
-2. **Tier 2 — Modular Cloud Adapters (Future AWS, Azure, GCP Extensions)**:
-   - Encapsulates cloud-specific OIDC authentication (AWS AssumeRoleWithWebIdentity, Azure Federated Credentials, GCP Workload Identity Federation).
-   - Manages remote state backends (S3/DynamoDB, Azure Blob, GCS) and state locking.
-   - Orchestrates speculative planning (`terraform plan`), verified policy gate governance, and controlled applies.
-   - Plugs into the Tier 1 core without modifying provider-neutral logic.
+2. **Tier 2 — Multi-Cloud Adapters ([`reusable-tf-aws.yml`](../../.github/workflows/reusable-tf-aws.yml), [`reusable-tf-azure.yml`](../../.github/workflows/reusable-tf-azure.yml), [`reusable-tf-gcp.yml`](../../.github/workflows/reusable-tf-gcp.yml))**:
+   - Encapsulates cloud-specific federated OIDC contracts (AWS IAM OIDC, Azure Entra ID WIF, GCP Workload Identity Federation) and backend security policies (S3/DynamoDB, Azure Blob/Leases, GCS/Preconditions).
+   - Enforces `SEC-02` fail-closed guards rejecting live auth flags on pull requests while validating offline via Terraform `mock_provider` harnesses ([`ADAPTERS.md`](ADAPTERS.md)).
+
+3. **Tier 3 — Enterprise Governance & Multi-Repository Adoption ([`reusable-tf-governance.yml`](../../.github/workflows/reusable-tf-governance.yml), [`config/fleet-manifest.yaml`](../../config/fleet-manifest.yaml))**:
+   - Validates consumer contracts (`infraflow.config.yaml`), workspace containment, and immutable 40-char SHA pinning; orchestrates staged fleet upgrades and atomic rollback across registered consumer repositories ([`G08-FLEET-UPGRADE-ARCHITECTURE.md`](G08-FLEET-UPGRADE-ARCHITECTURE.md), [`G08-MULTI-REPOSITORY-ADOPTION.md`](G08-MULTI-REPOSITORY-ADOPTION.md)).
+
+4. **Tier 4 — Operational Maturity & Modular CLI Engine ([`infraflow/cli.py`](../../infraflow/cli.py), [`G09-OPERATIONAL-MATURITY-ARCHITECTURE.md`](G09-OPERATIONAL-MATURITY-ARCHITECTURE.md), [`PHASE7-MODULARIZATION-AND-PORTABILITY.md`](PHASE7-MODULARIZATION-AND-PORTABILITY.md))**:
+   - Provides structured telemetry with secret scrubbing, fail-closed 5-pillar compliance dashboards, 6-category state drift simulation, signed Schema v1.0 upgrade campaigns, and the modular Phase 7 CLI (`doctor`, `init`, `validate`, `drift`, `upgrade`, `register`, `lock`).
+
+For end-to-end architectural component interactions, dependency reproducibility ([`scripts/lock-dependencies.sh`](../../scripts/lock-dependencies.sh)), plan lifecycle state correctness, and security boundaries, see [`DIAGRAMS.md`](DIAGRAMS.md), [`G10-CLI-ARCHITECTURE.md`](G10-CLI-ARCHITECTURE.md), [`G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md`](G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md), [`../security/security-architecture.md`](../security/security-architecture.md), and [`../security/G06-PLAN-LIFECYCLE.md`](../security/G06-PLAN-LIFECYCLE.md).
 
 ---
 
@@ -64,17 +69,17 @@ flowchart TD
         Conftest --> Summary
     end
 
-    subgraph Tier2Adapters["Future Tier 2 Adapters (Milestone G03+)"]
+    subgraph Tier2Adapters["Tier 2: Multi-Cloud Adapters (AWS, Azure, GCP)"]
         direction TB
-        AWS["AWS Adapter\n(OIDC + S3/DynamoDB Backend)"]
-        Azure["Azure Adapter\n(OIDC + Blob Storage Backend)"]
-        GCP["GCP Adapter\n(OIDC + GCS Backend)"]
+        AWS["AWS Adapter\n(IAM OIDC + S3/DynamoDB Backend)"]
+        Azure["Azure Adapter\n(Entra WIF + Blob Storage Backend)"]
+        GCP["GCP Adapter\n(GCP WIF + GCS Backend)"]
     end
 
-    subgraph Targets["Target Infrastructure (Read-Only Planning / Applies)"]
-        AWSEnv["AWS Accounts"]
-        AzureEnv["Azure Subscriptions"]
-        GCPEnv["GCP Projects"]
+    subgraph Targets["Cloud-Free Simulation / Live Target Boundary"]
+        AWSEnv["AWS Mock / Target Account"]
+        AzureEnv["Azure Mock / Target Subscription"]
+        GCPEnv["GCP Mock / Target Project"]
     end
 
     R1 -->|"workflow_call (PR Check)"| InputGuard
@@ -104,7 +109,7 @@ sequenceDiagram
     participant TF as Terraform CLI
 
     Dev->>GH: Open Pull Request
-    GH->>Core: Call reusable-tf-validate.yml (ref: @v1)
+    GH->>Core: Call reusable-tf-validate.yml@<40-char SHA>
     Note over Core: Minimal Token: permissions: contents: read
     Core->>Runner: Initialize Job with Inputs
     Runner->>Runner: Guard: Validate working-directory & semver

@@ -631,7 +631,7 @@ class AdministrativeLockRecoveryService:
 
 ## 14. Telemetry & Observability Event Catalog
 
-Emits 8 standardized event types conforming to RFC 5424 / OpenTelemetry Schema v1.0 directly through [`scripts/emit-telemetry.py`](file:///home/tharuka/projects/infraflow/scripts/emit-telemetry.py):
+Emits 8 standardized event types conforming to RFC 5424 / OpenTelemetry Schema v1.0 directly through [`scripts/emit-telemetry.py`](../../scripts/emit-telemetry.py):
 1. `lock_acquired` (INFO)
 2. `lock_renewed` (INFO)
 3. `lock_released` (INFO)

@@ -23,7 +23,7 @@ This report delivers an independent, empirical integration and reliability audit
 4. **Lifecycle State Transition Omission (Finding AUDIT-G10-03):**
    `reusable-tf-apply.yml` executes `verify-plan-lifecycle.py verify` (which reserves the plan in the replay ledger), but **never invokes `consume_plan` / `lock-consume`** upon successful simulation, leaving plans perpetually in `STATUS_RESERVED`. Furthermore, the default SQLite database path (`.infraflow/replay_ledger.db`) resides on ephemeral runner storage and is discarded upon job completion.
 5. **Architectural Truthfulness & Separation of Concerns Verified:**
-   Documentation in [`docs/architecture/G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md`](file:///home/tharuka/projects/infraflow/docs/architecture/G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md) accurately articulates the boundary between Terraform Native State Locking (authoritative for raw `.tfstate` blobs) and InfraFlow Orchestration Locking (pipeline serialization), as well as the inherent limitation that cloud provider APIs do not enforce fencing tokens.
+   Documentation in [`docs/architecture/G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md`](../../architecture/G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md) accurately articulates the boundary between Terraform Native State Locking (authoritative for raw `.tfstate` blobs) and InfraFlow Orchestration Locking (pipeline serialization), as well as the inherent limitation that cloud provider APIs do not enforce fencing tokens.
 
 ---
 

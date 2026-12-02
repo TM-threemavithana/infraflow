@@ -1,9 +1,9 @@
 # InfraFlow — Consumer Repository Onboarding Guide
 
-> **Audience:** Application, Infrastructure, and Data Platform Engineering Teams  
-> **Platform Version:** v0.5.0 (`2ce0ddd5de01530b6bf7aba749f0081620fb9b27`)  
-> **Standard:** Cloud-Free Terraform CI/CD & DevSecOps Delivery  
-> **Estimated Setup Time:** 15 minutes
+> **Audience:** Application, Infrastructure, and Data Platform Engineering Teams
+> **Current Consumer Reference:** `77484547406bee062a58ab7a6c18b07d0ed45379` (Release `v0.8.0`)
+> **Standard:** Cloud-Free Terraform CI/CD & DevSecOps Delivery
+> **Quick CLI Workflow:** For new repositories, prefer `infraflow init`, `infraflow validate`, and `infraflow register` in [`../usage/CONSUMER-ONBOARDING.md`](../usage/CONSUMER-ONBOARDING.md); this document covers manual template/workflow-contract wiring.
 
 ---
 
@@ -87,7 +87,7 @@ adapter: "provider-neutral"
 
 # Platform dependency pinning (must be full 40-character commit SHA for immutability)
 platform_ref: "TM-threemavithana/infraflow"
-platform_sha: "2ce0ddd5de01530b6bf7aba749f0081620fb9b27"
+platform_sha: "77484547406bee062a58ab7a6c18b07d0ed45379"
 
 # Minimum required Terraform CLI version (enforced >= 1.6.0)
 terraform_version: "1.10.4"

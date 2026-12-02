@@ -1,14 +1,14 @@
 # InfraFlow — Consumer Governance Enforcement Guide (Milestone G08.3)
 
-> **Audience:** Platform Engineering Leads, DevSecOps Auditors, and Consumer Infrastructure Authors  
-> **Platform Version:** v0.5.0 (`f1ad39fb0f0bdce7c475ed36e717e859b2e9b106`)  
-> **Document Status:** OPERATIONAL REFERENCE GUIDE  
+> **Audience:** Platform Engineering Leads, DevSecOps Auditors, and Consumer Infrastructure Authors
+> **Target Fleet Reference:** `77484547406bee062a58ab7a6c18b07d0ed45379` (`config/fleet-manifest.yaml`, Release `v0.8.0`)
+> **Document Status:** OPERATIONAL REFERENCE GUIDE
 
 ---
 
 ## 1. Overview
 
-This guide explains how engineering teams integrate and operate the **InfraFlow Centralized Governance Gate** in their consumer repositories. 
+This guide explains how engineering teams integrate and operate the **InfraFlow Centralized Governance Gate** in their consumer repositories.
 
 The governance gate verifies that every consuming repository:
 1. Conforms to the `infraflow.config.yaml` schema contract.
@@ -98,8 +98,13 @@ To ensure that pull requests cannot bypass the governance gate by modifying or r
 The platform team runs the fleet auditor script periodically or as part of a scheduled monitoring workflow:
 
 ```bash
+# Audit bundled complete fixture layout (always fails closed if uniform root is incomplete)
 python3 scripts/audit-consumer-fleet.py \
-  --fleet-root /home/tharuka/projects \
+  --fleet-root fixtures/consumers
+
+# Or audit sibling / multi-repo workspace + remote branch protection via GitHub API
+python3 scripts/audit-consumer-fleet.py \
+  --fleet-root /path/to/fleet-checkout \
   --check-remote
 ```
 

@@ -126,7 +126,7 @@ The security review discovered and remediated genuine vulnerabilities and defens
 
 ## 4. Adversarial Integration Test Matrix (30 Vectors)
 
-The dedicated adversarial integration test suite ([`tests/test_gcp_adversarial_integration.py`](file:///home/tharuka/projects/infraflow/tests/test_gcp_adversarial_integration.py)) implements 30 distinct attack scenarios across three security classes:
+The dedicated adversarial integration test suite ([`tests/test_gcp_adversarial_integration.py`](../../../tests/test_gcp_adversarial_integration.py)) implements 30 distinct attack scenarios across three security classes:
 
 | Vector | Threat / Attack Scenario | Security Boundary Evaluated | Expected Outcome | Result |
 |:---:|---|---|---|:---:|
@@ -166,7 +166,7 @@ The dedicated adversarial integration test suite ([`tests/test_gcp_adversarial_i
 ## 5. Offline Testing & Mock Provider Limitations
 
 ### 5.1 Native Terraform Provider Mocking
-The GCP reference module ([`examples/gcp-reference-module/`](file:///home/tharuka/projects/infraflow/examples/gcp-reference-module/)) utilizes Terraform 1.7+ native mock provider syntax:
+The GCP reference module ([`examples/gcp-reference-module/`](../../../examples/gcp-reference-module/)) utilizes Terraform 1.7+ native mock provider syntax:
 
 ```hcl
 mock_provider "google" {}

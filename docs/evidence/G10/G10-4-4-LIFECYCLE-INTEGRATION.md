@@ -14,7 +14,7 @@
 
 ## 1. Executive Summary
 
-Milestone G10.4.4 completes the seamless, production-grade integration of the G10.4 distributed state locking and concurrency engine into the InfraFlow plan lifecycle and pre-execution verification pipeline ([`scripts/verify-plan-lifecycle.py`](file:///home/tharuka/projects/infraflow/scripts/verify-plan-lifecycle.py)).
+Milestone G10.4.4 completes the seamless, production-grade integration of the G10.4 distributed state locking and concurrency engine into the InfraFlow plan lifecycle and pre-execution verification pipeline ([`scripts/verify-plan-lifecycle.py`](../../../scripts/verify-plan-lifecycle.py)).
 
 Building upon the core engine (G10.4.2) and independent adversarial concurrency validation (G10.4.3), this milestone binds orchestration lock ownership, monotonic fencing tokens, and hierarchical canonical lock keys directly into the pre-execution authorization contract and SQLite replay ledger (`plan_executions` table). It guarantees that before any plan execution is simulated or authorized, mutual exclusion is enforced across concurrent jobs targeting the same backend target. Furthermore, it strictly rejects stale or superseded owners fail-closed, ensures fast-fail termination of running Terraform child processes upon lease loss, preserves interrupted and uncertain execution outcomes, exposes diagnostic CLI subcommands, and establishes clear, non-negotiable lock authority boundaries between InfraFlow orchestration locking and Terraform native state locking.
 
@@ -35,12 +35,12 @@ All verification was conducted strictly offline ($0.00 cloud spending, zero live
 
 | File Path | Deliverable Category | Description | Verification Status |
 |---|---|---|---|
-| [`scripts/verify-plan-lifecycle.py`](file:///home/tharuka/projects/infraflow/scripts/verify-plan-lifecycle.py) | Lifecycle Engine | Integrated `LockManager`, canonical key derivation, replay ledger schema migration, stale fencing token rejection, and CLI subcommands (`lock-identity`, `lock-reserve`, `lock-consume`, `lock-fail`). | **VERIFIED (Complete, 0 Errors)** |
-| [`tests/test_lifecycle_locking.py`](file:///home/tharuka/projects/infraflow/tests/test_lifecycle_locking.py) | Lifecycle Locking Suite | Dedicated 11-test integration suite validating authorization contracts, lock release, target mutual exclusion, target isolation, fencing monotonicity, lost handle abort, outcome preservation, telemetry, and CLI roundtrips. | **VERIFIED (11/11 Passed in 1.85s)** |
-| [`scripts/validate-local.sh`](file:///home/tharuka/projects/infraflow/scripts/validate-local.sh) | Quality Gate Runner | Added Section 30 with 10 automated quality checks (Tests 30.1 to 30.10), expanding total checks from 465 to 475. | **VERIFIED (475/475 Passed)** |
-| [`docs/architecture/G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md`](file:///home/tharuka/projects/infraflow/docs/architecture/G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md) | Architecture Specification | Added Section 2.1 (Lock Authority Boundaries) and Section 17 (Independent Architectural Assessment — Is Cloud-Native Distributed Locking Necessary?). | **VERIFIED (Complete)** |
-| [`docs/architecture/MILESTONES.md`](file:///home/tharuka/projects/infraflow/docs/architecture/MILESTONES.md) | Milestones Matrix | Added Milestone G10.4.4 acceptance criteria (AC-G10-53 through AC-G10-60) and renumbered Section 38 Quality Gate Definitions. | **VERIFIED (Complete)** |
-| [`README.md`](file:///home/tharuka/projects/infraflow/README.md) | Platform Documentation | Updated Sections 21, 22, 23, 24, 26 reflecting 684 tests, 475 checks, Section 30 quality gates, and G10.4.4 completion. | **VERIFIED (Complete)** |
+| [`scripts/verify-plan-lifecycle.py`](../../../scripts/verify-plan-lifecycle.py) | Lifecycle Engine | Integrated `LockManager`, canonical key derivation, replay ledger schema migration, stale fencing token rejection, and CLI subcommands (`lock-identity`, `lock-reserve`, `lock-consume`, `lock-fail`). | **VERIFIED (Complete, 0 Errors)** |
+| [`tests/test_lifecycle_locking.py`](../../../tests/test_lifecycle_locking.py) | Lifecycle Locking Suite | Dedicated 11-test integration suite validating authorization contracts, lock release, target mutual exclusion, target isolation, fencing monotonicity, lost handle abort, outcome preservation, telemetry, and CLI roundtrips. | **VERIFIED (11/11 Passed in 1.85s)** |
+| [`scripts/validate-local.sh`](../../../scripts/validate-local.sh) | Quality Gate Runner | Added Section 30 with 10 automated quality checks (Tests 30.1 to 30.10), expanding total checks from 465 to 475. | **VERIFIED (475/475 Passed)** |
+| [`docs/architecture/G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md`](../../architecture/G10-DISTRIBUTED-LOCKING-ARCHITECTURE.md) | Architecture Specification | Added Section 2.1 (Lock Authority Boundaries) and Section 17 (Independent Architectural Assessment — Is Cloud-Native Distributed Locking Necessary?). | **VERIFIED (Complete)** |
+| [`docs/architecture/MILESTONES.md`](../../architecture/MILESTONES.md) | Milestones Matrix | Added Milestone G10.4.4 acceptance criteria (AC-G10-53 through AC-G10-60) and renumbered Section 38 Quality Gate Definitions. | **VERIFIED (Complete)** |
+| [`README.md`](../../../README.md) | Platform Documentation | Updated Sections 21, 22, 23, 24, 26 reflecting 684 tests, 475 checks, Section 30 quality gates, and G10.4.4 completion. | **VERIFIED (Complete)** |
 
 ---
 
