@@ -23,7 +23,7 @@ Designed and engineered InfraFlow, a modular Internal Developer Platform (IDP) u
 - **Platform & CI/CD Architecture**: Built 9 SHA-pinned reusable GitHub Actions workflows (`workflow_call`) covering syntax/test validation, TFLint/Trivy/Zizmor static scanning, speculative planning, protected apply, AWS/Azure/GCP OIDC adapters, and consumer governance gates across 4 GitHub-ruleset-protected repositories.
 - **Security & Cryptographic Controls**: Implemented 213 OPA/Rego policy unit tests (including schema-validated semantic destruction protection), pre-plan secret defense scanning + automatic output redaction, Ed25519 DSSE plan provenance attestations, AES-256-GCM envelope encryption, an ACID SQLite plan replay ledger, and single-host POSIX `flock` monotonic fencing (`LocalFSDriver`).
 - **Modular Python CLI & Fleet Operations**: Decomposed the `infraflow` CLI (`doctor`, `init`, `validate`, `drift`, `upgrade`, `register`, `lock`) into a PEP 517/621 wheel/sdist package structured as an acyclic DAG, with fail-closed fleet completeness discovery, 5-pillar compliance dashboards, 6-category state drift simulation, and canary-gated upgrades with automated rollback.
-- **Verified Engineering Rigor**: Backed by **886 Python unit & adversarial tests** across Python `3.10`–`3.12` (**`76.60%` combined statement+branch coverage**, `>= 75%` fail-closed gate), **46 standalone packaging tests**, hash-verified lockfiles (`--require-hashes` + `pip-audit` + CycloneDX SBOM), and offline Terraform module tests.
+- **Verified Engineering Rigor**: Backed by **887 Python unit & adversarial tests** across Python `3.10`–`3.12` (**`76.60%` combined statement+branch coverage**, `>= 75%` fail-closed gate), **47 standalone packaging tests**, hash-verified lockfiles (`--require-hashes` + `pip-audit` + CycloneDX SBOM), and offline Terraform module tests.
 
 ---
 
@@ -36,7 +36,7 @@ Designed and engineered InfraFlow, a modular Internal Developer Platform (IDP) u
 ### Three Truthful CV Bullet Alternatives (Tailorable by Role)
 
 #### Option A — Platform Engineering & Architecture Focus
-- Engineered **InfraFlow**, a multi-repository Internal Developer Platform featuring 9 SHA-pinned reusable GitHub Actions workflows and an acyclic PEP 517 Python CLI (`doctor`, `init`, `validate`, `drift`, `upgrade`, `register`, `lock`), enforcing zero-skip quality gates (**886 Python tests**, **`76.60%` combined statement+branch coverage** across Python `3.10`–`3.12`, **46 packaging tests**).
+- Engineered **InfraFlow**, a multi-repository Internal Developer Platform featuring 9 SHA-pinned reusable GitHub Actions workflows and an acyclic PEP 517 Python CLI (`doctor`, `init`, `validate`, `drift`, `upgrade`, `register`, `lock`), enforcing zero-skip quality gates (**887 Python tests**, **`76.60%` combined statement+branch coverage** across Python `3.10`–`3.12`, **47 packaging tests**).
 - Architected canary-first fleet upgrade orchestration, fail-closed uniform fleet discovery, 5-pillar compliance scoring (JSON/Markdown/HTML), and transactional rollback across a manifest-governed 3-consumer multi-cloud fleet under active GitHub Rulesets.
 
 #### Option B — DevSecOps & Supply Chain Security Focus

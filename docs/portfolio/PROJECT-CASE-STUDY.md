@@ -1,6 +1,6 @@
 # InfraFlow — DevOps & Platform Engineering Case Study
 
-> **Context & Honesty Disclosure**: InfraFlow is an authored engineering portfolio project (`TM-threemavithana/infraflow`, current release `v0.8.0` plus `v0.9.0` modularization and hardening phases). It demonstrates multi-cloud platform engineering, DevSecOps automation, and fleet governance using Terraform `mock_provider` harnesses, offline state fixtures, and ephemeral software cryptographic keys with \$0.00 cloud expenditure—not production enterprise employment deployments.
+> **Context & Honesty Disclosure**: InfraFlow is an authored engineering portfolio project (`TM-threemavithana/infraflow`, latest published GitHub release `v0.8.0`, with `0.9.0` release candidate prepared on `release/v0.9.0`). It demonstrates multi-cloud platform engineering, DevSecOps automation, and fleet governance using Terraform `mock_provider` harnesses, offline state fixtures, and ephemeral software cryptographic keys with \$0.00 cloud expenditure—not production enterprise employment deployments.
 
 ---
 
@@ -26,7 +26,7 @@ Infrastructure teams managing multiple repositories across AWS, Azure, and GCP r
 | Goals | Explicit Non-Goals (Current Scope) |
 |---|---|
 | Standardize delivery via immutable SHA-pinned reusable workflows across validate, security, plan, apply, AWS, Azure, and GCP adapters | Deploying live billable infrastructure into real AWS/Azure/GCP accounts |
-| Verify security gates fail-closed using adversarial regression suites (`886` Python tests, `213` OPA tests) | Replacing native cloud provider control-plane locking across multi-runner cloud fleets without cloud backends |
+| Verify security gates fail-closed using adversarial regression suites (`887` Python tests, `213` OPA tests) | Replacing native cloud provider control-plane locking across multi-runner cloud fleets without cloud backends |
 | Enforce hash-verified Python dependency reproducibility (`--require-hashes`, `pip-audit`, CycloneDX SBOM) | Publishing InfraFlow binaries to PyPI or requiring commercial SaaS tooling |
 | Coordinate real cross-repo governance across 4 GitHub repositories with active Rulesets | Bypassing GitHub PR governance or auto-remediating live cloud drift without human review |
 
@@ -69,10 +69,10 @@ Infrastructure teams managing multiple repositories across AWS, Azure, and GCP r
 
 ## 7. Measured Verification Results (Baseline `main` @ `e1df963a`)
 
-- **Python Unit & Adversarial Suite**: **886 / 886 tests passing (`0` skips, `0` errors)** across Python `3.10`, `3.11`, and `3.12`.
+- **Python Unit & Adversarial Suite**: **887 / 887 tests passing (`0` skips, `0` errors)** across Python `3.10`, `3.11`, and `3.12`.
 - **Combined Code Coverage (Python 3.12 CI)**: **`76.60%`** combined (`79.97%` statement, `68.41%` branch across `9,411` statements and `3,872` branches; gate `>= 75.00%`).
 - **Policy-as-Code Suite**: **213 / 213 OPA & Conftest tests passing**.
-- **Standalone Packaging**: **46 packaging tests passing** across isolated Python `3.10`, `3.11`, and `3.12` wheel/sdist virtual environments.
+- **Standalone Packaging**: **47 packaging tests passing** across isolated Python `3.10`, `3.11`, and `3.12` wheel/sdist virtual environments.
 - **Supply Chain & Static Security**: `./scripts/lock-dependencies.sh --check` clean; 4 lockfiles pass `pip-audit --strict`; CycloneDX SBOM emitted; `actionlint`, `zizmor`, and `gitleaks` clean.
 - **Consumer Fleet Posture**: All 3 external consumer repositories active under GitHub Rulesets at `77484547406bee062a58ab7a6c18b07d0ed45379`; CI fleet gate reports `100.0%` compliance and `COMPLIANT_AND_VERIFIED` operational maturity.
 

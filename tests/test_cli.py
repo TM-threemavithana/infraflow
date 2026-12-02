@@ -43,7 +43,7 @@ class TestCLIHelpAndVersion(unittest.TestCase):
     def test_version_flag(self):
         res = subprocess.run([sys.executable, str(CLI_PATH), "--version"], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0)
-        self.assertIn("infraflow version 0.8.0", res.stdout)
+        self.assertIn("infraflow version 0.9.0", res.stdout)
         self.assertIn("TM-threemavithana/infraflow", res.stdout)
 
     def test_help_flag(self):
@@ -81,7 +81,7 @@ class TestCLIDoctor(unittest.TestCase):
         res = subprocess.run([sys.executable, str(CLI_PATH), "doctor", "--json"], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0)
         payload = json.loads(res.stdout)
-        self.assertEqual(payload["platform_version"], "0.8.0")
+        self.assertEqual(payload["platform_version"], "0.9.0")
         self.assertEqual(payload["summary"]["total"], 12)
         self.assertGreaterEqual(payload["summary"]["passed"], 10)
         self.assertEqual(payload["summary"]["failed"], 0)
@@ -290,8 +290,23 @@ class TestCLIPackageInstallation(unittest.TestCase):
     """Verifies packaging metadata, module parity, entry points, and exit code contracts (G10.1.1)."""
 
     def test_package_import_and_metadata(self):
+        import re
         import infraflow
-        self.assertEqual(infraflow.__version__, "0.8.0")
+        from infraflow.constants import PLATFORM_VERSION
+        from infraflow.resources import PLATFORM_VERSION as RES_PLATFORM_VERSION
+        import setup as setup_mod
+
+        self.assertEqual(infraflow.__version__, "0.9.0")
+        self.assertEqual(PLATFORM_VERSION, "0.9.0")
+        self.assertEqual(RES_PLATFORM_VERSION, "0.9.0")
+        setup_ver, setup_ref = setup_mod.get_canonical_platform_metadata()
+        self.assertEqual(setup_ver, "0.9.0")
+        self.assertEqual(setup_ref, infraflow.__canonical_ref__)
+
+        pyproject_text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        ver_match = re.search(r'^version\s*=\s*"([^"]+)"', pyproject_text, re.M)
+        self.assertIsNotNone(ver_match)
+        self.assertEqual(ver_match.group(1), PLATFORM_VERSION)
         self.assertEqual(infraflow.__canonical_ref__, "TM-threemavithana/infraflow")
         self.assertTrue(len(infraflow.__author__) > 0)
 
@@ -316,7 +331,7 @@ class TestCLIPackageInstallation(unittest.TestCase):
         self.assertIn('[build-system]', content)
         self.assertIn('requires = ["setuptools>=61.0", "wheel"]', content)
         self.assertIn('name = "infraflow"', content)
-        self.assertIn('version = "0.8.0"', content)
+        self.assertIn('version = "0.9.0"', content)
         self.assertIn('[project.scripts]', content)
         self.assertIn('infraflow = "infraflow.cli:main"', content)
 
@@ -334,7 +349,7 @@ class TestCLIPackageInstallation(unittest.TestCase):
             text=True,
         )
         self.assertEqual(res.returncode, 0)
-        self.assertIn("infraflow version 0.8.0", res.stdout)
+        self.assertIn("infraflow version 0.9.0", res.stdout)
 
     def test_programmatic_invocation_main(self):
         from infraflow.cli import main

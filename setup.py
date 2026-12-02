@@ -41,6 +41,16 @@ REPO_ROOT = Path(__file__).resolve().parent
 RE_HEX_40 = re.compile(r"^[0-9a-f]{40}$")
 
 
+def get_canonical_platform_metadata():
+    """Read canonical PLATFORM_VERSION and PLATFORM_CANONICAL_REF from infraflow/constants.py."""
+    constants_text = (REPO_ROOT / "infraflow" / "constants.py").read_text(encoding="utf-8")
+    ver_match = re.search(r'^PLATFORM_VERSION\s*=\s*"([^"]+)"', constants_text, re.M)
+    ref_match = re.search(r'^PLATFORM_CANONICAL_REF\s*=\s*"([^"]+)"', constants_text, re.M)
+    if not ver_match or not ref_match:
+        raise RuntimeError("Failed to locate PLATFORM_VERSION or PLATFORM_CANONICAL_REF in infraflow/constants.py")
+    return ver_match.group(1), ref_match.group(1)
+
+
 def is_valid_hex_sha(sha: Optional[str]) -> bool:
     """Validates that a string is a strict 40-character hexadecimal SHA."""
     if not sha or not isinstance(sha, str):
@@ -129,11 +139,12 @@ def sync_resources_into(target_resources_dir: Path):
     # 3. Write build metadata
     meta_file = target_resources_dir / "build_metadata.json"
     sha = get_platform_sha()
+    platform_version, canonical_ref = get_canonical_platform_metadata()
     meta = {
-        "platform_version": "0.8.0",
+        "platform_version": platform_version,
         "platform_sha": sha,
         "git_commit": sha,
-        "canonical_ref": "TM-threemavithana/infraflow",
+        "canonical_ref": canonical_ref,
     }
     meta_file.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
@@ -151,14 +162,15 @@ def ensure_build_metadata():
 
     sha = get_platform_sha()
     if sha:
+        platform_version, canonical_ref = get_canonical_platform_metadata()
         res_dir = REPO_ROOT / "infraflow" / "resources"
         res_dir.mkdir(parents=True, exist_ok=True)
         meta_file = res_dir / "build_metadata.json"
         meta = {
-            "platform_version": "0.8.0",
+            "platform_version": platform_version,
             "platform_sha": sha,
             "git_commit": sha,
-            "canonical_ref": "TM-threemavithana/infraflow",
+            "canonical_ref": canonical_ref,
         }
         meta_file.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
