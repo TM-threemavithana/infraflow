@@ -214,6 +214,146 @@ class TestOperationalMaturityVerification(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             vom.verify_compliance_pillar(manifest_path=nonexistent, fleet_root=self.fixtures_consumers)
 
+    def _copy_uniform_fleet(self, dest_root: Path, layout: str = "repository", workloads=None) -> Path:
+        dest_root.mkdir(parents=True, exist_ok=True)
+        mapping = {
+            "networking": {
+                "repository": "infraflow-consumer-networking",
+                "consumer_id": "consumer-networking",
+                "workload": "networking",
+            },
+            "application": {
+                "repository": "infraflow-consumer-application",
+                "consumer_id": "consumer-application",
+                "workload": "application",
+            },
+            "data-platform": {
+                "repository": "infraflow-consumer-data-platform",
+                "consumer_id": "consumer-data-platform",
+                "workload": "data-platform",
+            },
+        }
+        for w_name in (workloads or ["networking", "application", "data-platform"]):
+            shutil.copytree(self.fixtures_consumers / w_name, dest_root / mapping[w_name][layout])
+        return dest_root
+
+    def test_compliance_incomplete_fleet_fails_across_default_low_and_zero_thresholds(self):
+        """Incomplete fleet always fails Pillar 2 and top-level maturity checks regardless of threshold."""
+        incomplete_root = self._copy_uniform_fleet(
+            self.test_path / "incomplete_repo_fleet",
+            layout="repository",
+            workloads=["networking", "application"],
+        )
+
+        # Default (90%), deliberately low (30% < 60% score), and disabled (0%) thresholds must all fail closed.
+        for threshold in (90.0, 30.0, 0.0):
+            with self.subTest(threshold=threshold):
+                res = vom.verify_compliance_pillar(
+                    manifest_path=self.valid_manifest,
+                    fleet_root=incomplete_root,
+                    enforce_threshold=threshold,
+                )
+                self.assertEqual(res["status"], "FAIL")
+                self.assertFalse(res["fleet_is_complete"])
+                self.assertEqual(res["missing_consumers"], ["consumer-data-platform"])
+                joined_details = "\n".join(res["details"])
+                self.assertIn("consumer-data-platform", joined_details)
+                self.assertNotIn("consumer-networking", joined_details)
+
+                # Structured consumer-level data stays intact, and missing consumer cannot claim PASS
+                by_id = {c["id"]: c for c in res["consumers"]}
+                self.assertEqual(len(by_id), 3)
+                self.assertFalse(by_id["consumer-data-platform"]["exists_locally"])
+                self.assertEqual(by_id["consumer-data-platform"]["status"], "FAIL")
+                self.assertTrue(by_id["consumer-networking"]["exists_locally"])
+                self.assertIn("contract_validity", by_id["consumer-networking"]["pillars"])
+
+                # Top-level report must never claim COMPLIANT/PASS when Pillar 2 fails
+                report = vom.execute_operational_maturity_verification(
+                    manifest_path=self.valid_manifest,
+                    fleet_root=incomplete_root,
+                    enforce_threshold=threshold,
+                )
+                self.assertEqual(report["overall_status"], "NON_COMPLIANT")
+                self.assertEqual(report["pillars"]["pillar_2_compliance"]["status"], "FAIL")
+
+    def test_cli_incomplete_fleet_fails_even_with_zero_threshold(self):
+        """CLI operational maturity check rejects incomplete fleet with --enforce-threshold 0.0."""
+        incomplete_root = self._copy_uniform_fleet(
+            self.test_path / "cli_incomplete_fleet",
+            layout="consumer_id",
+            workloads=["networking"],
+        )
+        out_json = self.test_path / "cli_incomplete_report.json"
+        tel_file = self.test_path / "cli_incomplete_tel.jsonl"
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPTS_DIR / "verify-operational-maturity.py"),
+                "--manifest", str(self.valid_manifest),
+                "--fleet-root", str(incomplete_root),
+                "--enforce-threshold", "0.0",
+                "--telemetry-file", str(tel_file),
+                "--emit-telemetry",
+                "--output-json", str(out_json),
+                "--quiet",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        report = json.loads(out_json.read_text(encoding="utf-8"))
+        self.assertEqual(report["overall_status"], "NON_COMPLIANT")
+        p2 = report["pillars"]["pillar_2_compliance"]
+        self.assertEqual(p2["status"], "FAIL")
+        self.assertFalse(p2["fleet_is_complete"])
+        self.assertEqual(p2["missing_consumers"], ["consumer-application", "consumer-data-platform"])
+        joined_details = "\n".join(p2["details"])
+        self.assertIn("consumer-application", joined_details)
+        self.assertIn("consumer-data-platform", joined_details)
+        tel_event = json.loads(tel_file.read_text(encoding="utf-8").strip().splitlines()[-1])
+        self.assertEqual(tel_event["verdict"]["status"], "FAIL")
+
+    def test_compliance_complete_fleet_threshold_pass_and_fail(self):
+        """Complete uniform fleet obeys configured enforce_threshold for Pillar 2 and overall maturity."""
+        complete_repo_root = self._copy_uniform_fleet(
+            self.test_path / "complete_repo_fleet",
+            layout="repository",
+        )
+
+        # Complete fleet above threshold passes
+        pass_p2 = vom.verify_compliance_pillar(
+            manifest_path=self.valid_manifest,
+            fleet_root=complete_repo_root,
+            enforce_threshold=85.0,
+        )
+        self.assertEqual(pass_p2["status"], "PASS")
+        self.assertTrue(pass_p2["fleet_is_complete"])
+        self.assertEqual(pass_p2["missing_consumers"], [])
+        pass_report = vom.execute_operational_maturity_verification(
+            manifest_path=self.valid_manifest,
+            fleet_root=complete_repo_root,
+            enforce_threshold=85.0,
+        )
+        self.assertEqual(pass_report["overall_status"], "COMPLIANT_AND_VERIFIED")
+
+        # Complete fleet below configured threshold fails
+        fail_p2 = vom.verify_compliance_pillar(
+            manifest_path=self.valid_manifest,
+            fleet_root=complete_repo_root,
+            enforce_threshold=95.0,
+        )
+        self.assertEqual(fail_p2["status"], "FAIL")
+        self.assertTrue(fail_p2["fleet_is_complete"])
+        self.assertEqual(fail_p2["missing_consumers"], [])
+        self.assertIn("below enforcement threshold", "\n".join(fail_p2["details"]))
+        fail_report = vom.execute_operational_maturity_verification(
+            manifest_path=self.valid_manifest,
+            fleet_root=complete_repo_root,
+            enforce_threshold=95.0,
+        )
+        self.assertEqual(fail_report["overall_status"], "NON_COMPLIANT")
+
     # -------------------------------------------------------------------------
     # 4. Pillar 3: Multi-Cloud State & Speculative Drift Detection
     # -------------------------------------------------------------------------

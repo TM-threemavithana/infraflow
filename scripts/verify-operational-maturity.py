@@ -282,10 +282,12 @@ def verify_compliance_pillar(
     """
     result: Dict[str, Any] = {
         "pillar": "Pillar 2: Central Fleet Compliance & Governance",
-        "status": "PASS",
+        "status": "FAIL",
         "enforce_threshold": enforce_threshold,
         "fleet_score": 0.0,
         "consumer_count": 0,
+        "fleet_is_complete": False,
+        "missing_consumers": [],
         "consumers": [],
         "details": [],
     }
@@ -319,8 +321,23 @@ def verify_compliance_pillar(
     fleet_summary = dash_report.get("fleet_summary", {})
     fleet_score = float(fleet_summary.get("fleet_compliance_score", 0.0))
     consumers_list = dash_report.get("consumers", [])
+    raw_missing = fleet_summary.get("missing_consumers")
+    if raw_missing is None:
+        missing_consumers = [
+            str(c.get("consumer_id"))
+            for c in consumers_list
+            if not c.get("exists_locally", True) and c.get("consumer_id")
+        ]
+    else:
+        missing_consumers = [str(cid) for cid in raw_missing if cid]
+    fleet_is_complete = bool(fleet_summary.get("fleet_is_complete", not missing_consumers)) and not missing_consumers
+
     result["fleet_score"] = fleet_score
     result["consumer_count"] = len(consumers_list)
+    result["fleet_is_complete"] = fleet_is_complete
+    result["missing_consumers"] = missing_consumers
+    result["fleet_layout"] = fleet_summary.get("fleet_layout", "unknown")
+    result["fleet_selection_source"] = fleet_summary.get("fleet_selection_source", "unknown")
 
     result["consumers"] = [
         {
@@ -328,15 +345,31 @@ def verify_compliance_pillar(
             "repository": c.get("repository"),
             "adapter": c.get("adapter"),
             "target_sha": manifest_data.get("platform", {}).get("approved_deployment_target_sha", "unknown"),
+            "exists_locally": bool(c.get("exists_locally", True)),
             "score": round(float(c.get("total_score", 0.0)), 2),
-            "status": "PASS" if float(c.get("total_score", 0.0)) >= enforce_threshold else "FAIL",
+            "status": (
+                "PASS"
+                if bool(c.get("exists_locally", True)) and float(c.get("total_score", 0.0)) >= enforce_threshold
+                else "FAIL"
+            ),
             "pillars": c.get("pillar_scores", {}),
             "findings": c.get("findings", []),
         }
         for c in consumers_list
     ]
 
-    if fleet_score < enforce_threshold:
+    if not fleet_is_complete:
+        result["status"] = "FAIL"
+        missing_desc = ", ".join(missing_consumers) if missing_consumers else "unknown"
+        result["details"].append(
+            f"Incomplete fleet selection (source={result['fleet_selection_source']}, "
+            f"layout={result['fleet_layout']}): missing registered consumer(s): {missing_desc}."
+        )
+        if fleet_score < enforce_threshold:
+            result["details"].append(
+                f"Fleet compliance score ({fleet_score}%) is below enforcement threshold ({enforce_threshold}%)."
+            )
+    elif fleet_score < enforce_threshold:
         result["status"] = "FAIL"
         result["details"].append(
             f"Fleet compliance score ({fleet_score}%) is below enforcement threshold ({enforce_threshold}%)."
@@ -347,7 +380,7 @@ def verify_compliance_pillar(
             f"Fleet compliance score ({fleet_score}%) meets or exceeds enforcement threshold ({enforce_threshold}%)."
         )
 
-    # Check for individual consumer failures
+    # Check for individual consumer threshold failures
     failed_consumers = [c["id"] for c in result["consumers"] if c["score"] < enforce_threshold]
     if failed_consumers:
         result["status"] = "FAIL"
