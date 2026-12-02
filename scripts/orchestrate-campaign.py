@@ -34,6 +34,16 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+_SCRIPT_REPO_ROOT = Path(__file__).resolve().parent.parent
+if (_SCRIPT_REPO_ROOT / "infraflow").is_dir() and str(_SCRIPT_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_REPO_ROOT))
+
+from infraflow.environment import (  # noqa: E402
+    resolve_consumer_directory,
+    resolve_fleet_selection,
+    resolve_platform_dir,
+)
+
 # Regular expression for valid 40-char commit SHA
 RE_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
 
@@ -137,41 +147,23 @@ def compute_campaign_signature(campaign_data: Dict[str, Any]) -> str:
 # Path & Identity Resolution
 # -----------------------------------------------------------------------------
 
-def resolve_consumer_path(consumer: Dict[str, Any], fleet_root: Path) -> Optional[Path]:
+def resolve_consumer_path(
+    consumer: Dict[str, Any],
+    fleet_root: Optional[Path],
+    platform_dir: Optional[Path] = None,
+    all_consumers: Optional[List[Dict[str, Any]]] = None,
+) -> Optional[Path]:
     """
-    Resolves the local repository or fixture path for a registered consumer.
+    Resolves the local repository or fixture path for a consumer under consistent
+    single-source fleet discovery rules. Explicit fleet roots never fall back to fixtures.
     """
-    repo_name = consumer.get("repository", "").split("/")[-1]
-    cid = consumer.get("consumer_id", "")
-    w_type = consumer.get("workload_type", "")
-
-    candidates = [
-        fleet_root / repo_name,
-        fleet_root / cid,
-    ]
-    if w_type:
-        candidates.extend([
-            fleet_root / w_type,
-            fleet_root / "fixtures" / "consumers" / w_type,
-        ])
-    env_fleet = os.environ.get("INFRAFLOW_FLEET_ROOT")
-    if env_fleet:
-        env_root = Path(env_fleet).expanduser().resolve()
-        candidates.extend([env_root / repo_name, env_root / cid])
-
-    if fleet_root == Path(".") or str(fleet_root) == ".":
-        repo_parent = Path(__file__).resolve().parent.parent.parent
-        candidates.extend([
-            repo_parent / repo_name,
-            repo_parent / cid,
-        ])
-        if w_type:
-            candidates.append(Path(__file__).resolve().parent.parent / "fixtures" / "consumers" / w_type)
-
-    for cand in candidates:
-        if cand.is_dir() and not os.path.islink(cand):
-            return cand
-    return None
+    explicit_root = None if (fleet_root is None or str(fleet_root) == ".") else fleet_root
+    selection = resolve_fleet_selection(
+        platform_dir=platform_dir or resolve_platform_dir(_SCRIPT_REPO_ROOT),
+        explicit_fleet_root=explicit_root,
+        consumers=all_consumers if all_consumers is not None else [consumer],
+    )
+    return resolve_consumer_directory(selection, consumer)
 
 
 # -----------------------------------------------------------------------------
@@ -550,13 +542,19 @@ def execute_stage(
 
     all_consumers_passed = True
     failed_consumer_ids: List[str] = []
+    campaign_consumers = [c for st in campaign.get("stages", []) for c in st.get("consumers", [])]
 
     for consumer in target_stage.get("consumers", []):
         cid = consumer["consumer_id"]
         repo_name = consumer["repository"]
         stage_logs.append(f"\nEvaluating workload: {cid} ({repo_name})")
 
-        repo_path = resolve_consumer_path(consumer, fleet_root)
+        repo_path = resolve_consumer_path(
+            consumer,
+            fleet_root,
+            platform_dir=platform_dir,
+            all_consumers=campaign_consumers,
+        )
         if not repo_path:
             err = f"Workload local clone/fixture not found for '{cid}'."
             stage_logs.append(f"  ❌ {err}")
@@ -821,6 +819,7 @@ def rollback_campaign(
 
     restored_cids: List[str] = []
     rollback_errors: List[str] = []
+    campaign_consumers = [c for st in campaign.get("stages", []) for c in st.get("consumers", [])]
 
     for stage in campaign.get("stages", []):
         for consumer in stage.get("consumers", []):
@@ -835,7 +834,12 @@ def rollback_campaign(
                     continue
 
                 logs.append(f"Rolling back workload: {cid} -> {rollback_sha[:7]}")
-                repo_path = resolve_consumer_path(consumer, fleet_root)
+                repo_path = resolve_consumer_path(
+                    consumer,
+                    fleet_root,
+                    platform_dir=platform_dir,
+                    all_consumers=campaign_consumers,
+                )
                 if not repo_path:
                     err = f"Local clone not found for '{cid}'; cannot apply file rollback."
                     logs.append(f"  ❌ {err}")
@@ -1004,8 +1008,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--campaign-file", type=Path, help="Path to campaign JSON state file")
     parser.add_argument("--campaign-dir", type=Path, default=Path("campaigns"), help="Directory for campaign state files")
     parser.add_argument("--manifest", type=Path, default=Path("config/fleet-manifest.yaml"), help="Path to fleet-manifest.yaml")
-    parser.add_argument("--fleet-root", type=Path, default=Path("."), help="Root path containing consumer repos or fixtures")
-    parser.add_argument("--platform-dir", type=Path, default=Path("."), help="Path to platform repository")
+    parser.add_argument("--fleet-root", type=Path, default=None, help="Root path containing consumer repos or fixtures (default: INFRAFLOW_FLEET_ROOT or auto-detected)")
+    parser.add_argument("--platform-dir", type=Path, default=resolve_platform_dir(_SCRIPT_REPO_ROOT), help="Path to platform repository")
     parser.add_argument("--target-sha", help="Target platform 40-character hex SHA (required for --create)")
     parser.add_argument("--title", default="InfraFlow Fleet Upgrade Campaign", help="Campaign title")
     parser.add_argument("--description", default="", help="Campaign description")

@@ -25,6 +25,16 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+_SCRIPT_REPO_ROOT = Path(__file__).resolve().parent.parent
+if (_SCRIPT_REPO_ROOT / "infraflow").is_dir() and str(_SCRIPT_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_REPO_ROOT))
+
+from infraflow.environment import (  # noqa: E402
+    resolve_consumer_directory,
+    resolve_fleet_selection,
+    resolve_platform_dir,
+)
+
 try:
     import yaml
 except ImportError:
@@ -534,45 +544,26 @@ def apply_consumer_upgrade(
 
 def resolve_default_platform_dir() -> Path:
     """Discovers the InfraFlow platform repository root portably."""
-    for var in ("INFRAFLOW_PLATFORM_DIR", "INFRAFLOW_REPO_ROOT"):
-        env_val = os.environ.get(var)
-        if env_val:
-            cand = Path(env_val).expanduser().resolve()
-            if cand.is_dir():
-                return cand
-    script_root = Path(__file__).resolve().parent.parent
-    if (script_root / "config" / "fleet-manifest.yaml").is_file() or (script_root / ".github" / "workflows").is_dir():
-        return script_root
-    return Path.cwd().resolve()
+    return resolve_platform_dir(_SCRIPT_REPO_ROOT)
 
 
 def resolve_consumer_repo_path(
-    fleet_root: Optional[Path], platform_dir: Path, consumer: Dict[str, Any]
+    fleet_root: Optional[Path],
+    platform_dir: Path,
+    consumer: Dict[str, Any],
+    consumers: Optional[List[Dict[str, Any]]] = None,
 ) -> Path:
-    """Resolves a consumer checkout or fixture directory for upgrade planning."""
+    """Resolves a consumer directory strictly under the consistent fleet selection."""
+    selection = resolve_fleet_selection(
+        platform_dir=platform_dir,
+        explicit_fleet_root=fleet_root,
+        consumers=consumers,
+    )
+    resolved = resolve_consumer_directory(selection, consumer)
+    if resolved is not None:
+        return resolved
     repo_name = consumer["repository"].split("/")[-1]
-    if fleet_root is not None:
-        return fleet_root / repo_name
-
-    env_fleet = os.environ.get("INFRAFLOW_FLEET_ROOT")
-    if env_fleet:
-        env_dir = Path(env_fleet).expanduser().resolve()
-        if (env_dir / repo_name).is_dir():
-            return env_dir / repo_name
-        if (env_dir / consumer.get("consumer_id", "")).is_dir():
-            return env_dir / consumer["consumer_id"]
-
-    sibling_cand = platform_dir.parent / repo_name
-    if sibling_cand.is_dir():
-        return sibling_cand
-
-    workload = consumer.get("workload_type") or ""
-    if workload:
-        fixture_cand = platform_dir / "fixtures" / "consumers" / workload
-        if fixture_cand.is_dir():
-            return fixture_cand
-
-    return sibling_cand
+    return selection.root / (repo_name or consumer.get("consumer_id", ""))
 
 
 def main():
@@ -677,16 +668,25 @@ def main():
             print("==============================================================================")
         sys.exit(0)
 
-    # 2. Inspect Fleet Repositories
+    # 2. Inspect Fleet Repositories using consistent fleet selection
+    selection = resolve_fleet_selection(
+        platform_dir=args.platform_dir,
+        explicit_fleet_root=args.fleet_root,
+        consumers=manifest["consumers"],
+    )
     fleet_reports: List[Dict[str, Any]] = []
     has_drift = False
 
     for c in manifest["consumers"]:
-        repo_path = resolve_consumer_repo_path(args.fleet_root, args.platform_dir, c)
+        repo_name = c["repository"].split("/")[-1]
+        resolved = resolve_consumer_directory(selection, c)
+        repo_path = resolved if resolved is not None else (selection.root / (repo_name or c["consumer_id"]))
         report = inspect_consumer_repo(repo_path, c)
         if report["drift_detected"]:
             has_drift = True
         fleet_reports.append(report)
+
+    missing_consumers = [r["consumer_id"] for r in fleet_reports if not r["exists_locally"]]
 
     # 3. Action: --inventory
     if args.inventory:
@@ -782,7 +782,9 @@ def main():
             if target_stage == "progressive" and role != "progressive":
                 continue
 
-            repo_path = resolve_consumer_repo_path(args.fleet_root, args.platform_dir, c)
+            repo_name = c["repository"].split("/")[-1]
+            resolved = resolve_consumer_directory(selection, c)
+            repo_path = resolved if resolved is not None else (selection.root / (repo_name or cid))
             target_sha = c["rollback_sha"] if is_rollback else c["target_sha"]
 
             ok, logs = apply_consumer_upgrade(repo_path, target_sha, is_rollback=is_rollback)
@@ -806,6 +808,20 @@ def main():
 
     # 7. Action: --plan (Default)
     plan = generate_upgrade_plan(manifest, fleet_reports)
+    if selection.source in ("explicit_arg", "env", "siblings_partial") and missing_consumers:
+        msg = (
+            f"Incomplete fleet under authoritative {selection.source} root '{selection.root}': "
+            f"missing consumer(s): {', '.join(missing_consumers)}"
+        )
+        if args.json:
+            plan["fleet_source"] = selection.source
+            plan["missing_consumers"] = missing_consumers
+            plan["error"] = msg
+            print(json.dumps(plan, indent=2))
+        else:
+            print(f"[FAIL] {msg}", file=sys.stderr)
+        sys.exit(1)
+
     if args.json:
         print(json.dumps(plan, indent=2))
     else:

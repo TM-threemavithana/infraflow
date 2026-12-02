@@ -25,6 +25,16 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+_SCRIPT_REPO_ROOT = Path(__file__).resolve().parent.parent
+if (_SCRIPT_REPO_ROOT / "infraflow").is_dir() and str(_SCRIPT_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_REPO_ROOT))
+
+from infraflow.environment import (  # noqa: E402
+    resolve_consumer_directory,
+    resolve_fleet_selection,
+    resolve_platform_dir,
+)
+
 try:
     import yaml
 except ImportError:
@@ -200,47 +210,25 @@ def calculate_drift_severity(report: Dict[str, Any], expected_sha: str) -> str:
 
 def resolve_default_platform_dir() -> Path:
     """Discovers the InfraFlow platform repository root portably."""
-    for var in ("INFRAFLOW_PLATFORM_DIR", "INFRAFLOW_REPO_ROOT"):
-        env_val = os.environ.get(var)
-        if env_val:
-            cand = Path(env_val).expanduser().resolve()
-            if cand.is_dir():
-                return cand
-    script_root = Path(__file__).resolve().parent.parent
-    if (script_root / "scripts" / "validate-consumer.py").is_file() or (script_root / "config" / "fleet-manifest.yaml").is_file():
-        return script_root
-    return Path.cwd().resolve()
+    return resolve_platform_dir(_SCRIPT_REPO_ROOT)
 
 
 def resolve_default_fleet_root(platform_dir: Path) -> Path:
-    """Resolves default local fleet root without hardcoded user-specific paths."""
-    env_fleet = os.environ.get("INFRAFLOW_FLEET_ROOT")
-    if env_fleet:
-        cand = Path(env_fleet).expanduser().resolve()
-        if cand.is_dir():
-            return cand
-    sibling_root = platform_dir.parent
-    if any((sibling_root / item["name"]).is_dir() for item in DEFAULT_CONSUMER_REPOS):
-        return sibling_root
-    fixtures_root = platform_dir / "fixtures" / "consumers"
-    if fixtures_root.is_dir():
-        return fixtures_root
-    return sibling_root
+    """Resolves default local fleet root consistently without mixing siblings and fixtures."""
+    return resolve_fleet_selection(platform_dir=platform_dir, consumers=DEFAULT_CONSUMER_REPOS).root
 
 
 def resolve_consumer_repo_dir(fleet_root: Optional[Path], platform_dir: Path, item: Dict[str, str]) -> Path:
-    """Resolves consumer directory when using explicit --fleet-root or portable defaults."""
-    if fleet_root is not None:
-        return fleet_root / item["name"]
-    default_root = resolve_default_fleet_root(platform_dir)
-    for cand in (
-        default_root / item["name"],
-        default_root / item["workload"],
-        platform_dir / "fixtures" / "consumers" / item["workload"],
-    ):
-        if cand.is_dir():
-            return cand
-    return default_root / item["name"]
+    """Resolves a single consumer directory under the consistent fleet selection."""
+    selection = resolve_fleet_selection(
+        platform_dir=platform_dir,
+        explicit_fleet_root=fleet_root,
+        consumers=DEFAULT_CONSUMER_REPOS,
+    )
+    resolved = resolve_consumer_directory(selection, item)
+    if resolved is not None:
+        return resolved
+    return selection.root / item["name"]
 
 
 def main():
@@ -330,8 +318,14 @@ def main():
                 all_compliant = False
             fleet_reports.append(report)
     else:
+        selection = resolve_fleet_selection(
+            platform_dir=args.platform_dir,
+            explicit_fleet_root=args.fleet_root,
+            consumers=DEFAULT_CONSUMER_REPOS,
+        )
         for item in DEFAULT_CONSUMER_REPOS:
-            repo_dir = resolve_consumer_repo_dir(args.fleet_root, args.platform_dir, item)
+            resolved = resolve_consumer_directory(selection, item)
+            repo_dir = resolved if resolved is not None else (selection.root / item["name"])
             if not repo_dir.is_dir():
                 fleet_reports.append({
                     "repository": item["name"],

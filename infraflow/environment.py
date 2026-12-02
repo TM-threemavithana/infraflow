@@ -3,8 +3,9 @@
 import os
 import shutil
 import sys
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from infraflow.resources import (
     get_policies_dir as res_get_policies_dir,
@@ -13,6 +14,35 @@ from infraflow.resources import (
     is_source_checkout,
     load_packaged_script,
 )
+
+DEFAULT_CONSUMER_SPECS: Tuple[Dict[str, str], ...] = (
+    {
+        "consumer_id": "consumer-networking",
+        "repo_name": "infraflow-consumer-networking",
+        "workload_type": "networking",
+    },
+    {
+        "consumer_id": "consumer-application",
+        "repo_name": "infraflow-consumer-application",
+        "workload_type": "application",
+    },
+    {
+        "consumer_id": "consumer-data-platform",
+        "repo_name": "infraflow-consumer-data-platform",
+        "workload_type": "data-platform",
+    },
+)
+
+
+@dataclass(frozen=True)
+class FleetSelection:
+    """Resolved fleet root and discovery mode enforcing single-source consistency."""
+
+    root: Path
+    source: str  # explicit_arg | env | siblings_complete | siblings_partial | fixtures | missing
+    is_authoritative: bool
+    present_siblings: int
+    total_consumers: int
 
 
 def resolve_facade_attr(symbol_name: str, default: Any) -> Any:
@@ -84,31 +114,164 @@ def resolve_platform_dir(anchor: Optional[Path] = None) -> Path:
     return Path.cwd().resolve()
 
 
-def resolve_fleet_root(platform_dir: Optional[Path] = None) -> Path:
-    """Resolves the local fleet directory containing consumer clones or embedded fixtures."""
-    env_fleet = os.environ.get("INFRAFLOW_FLEET_ROOT")
+def _is_non_symlink_dir(path: Path) -> bool:
+    """Returns True when path is an existing regular directory (never a symlink)."""
+    return path.is_dir() and not os.path.islink(path)
+
+
+def _normalize_consumer_specs(consumers: Optional[Sequence[Dict[str, Any]]]) -> List[Dict[str, str]]:
+    """Normalizes consumer metadata dicts into {consumer_id, repo_name, workload_type} entries."""
+    if consumers is None:
+        return [dict(item) for item in DEFAULT_CONSUMER_SPECS]
+    specs: List[Dict[str, str]] = []
+    for c in consumers:
+        repo_raw = str(c.get("repository") or c.get("name") or "")
+        repo_name = repo_raw.split("/")[-1] if repo_raw else ""
+        cid = str(c.get("consumer_id") or "")
+        w_type = str(c.get("workload_type") or c.get("workload") or "")
+        specs.append(
+            {
+                "consumer_id": cid,
+                "repo_name": repo_name,
+                "workload_type": w_type,
+            }
+        )
+    return specs
+
+
+def resolve_fleet_selection(
+    platform_dir: Optional[Path] = None,
+    explicit_fleet_root: Optional[Path] = None,
+    consumers: Optional[Sequence[Dict[str, Any]]] = None,
+) -> FleetSelection:
+    """
+    Resolves fleet root consistently across all platform tools without mixing real
+    sibling checkouts and test fixtures.
+
+    Precedence:
+      1. explicit_fleet_root (--fleet-root) is strictly authoritative.
+      2. INFRAFLOW_FLEET_ROOT environment variable is strictly authoritative.
+      3. Automatic discovery checks sibling repositories alongside platform_dir:
+         - All expected siblings present -> select sibling root ("siblings_complete").
+         - Partially present siblings -> stay on sibling root and fail closed ("siblings_partial").
+         - Zero siblings present -> select complete fixtures/consumers root if available ("fixtures"),
+           otherwise "missing".
+    """
+    specs = _normalize_consumer_specs(consumers)
+
+    if explicit_fleet_root is not None:
+        return FleetSelection(
+            root=Path(explicit_fleet_root).expanduser().resolve(),
+            source="explicit_arg",
+            is_authoritative=True,
+            present_siblings=0,
+            total_consumers=len(specs),
+        )
+
+    env_fleet = os.environ.get("INFRAFLOW_FLEET_ROOT", "").strip()
     if env_fleet:
-        cand = Path(env_fleet).expanduser().resolve()
-        if cand.is_dir():
-            return cand
+        return FleetSelection(
+            root=Path(env_fleet).expanduser().resolve(),
+            source="env",
+            is_authoritative=True,
+            present_siblings=0,
+            total_consumers=len(specs),
+        )
 
     base_platform = platform_dir.resolve() if platform_dir else resolve_platform_dir()
-    parent_dir = base_platform.parent
-    if any(
-        (parent_dir / name).is_dir()
-        for name in (
-            "infraflow-consumer-networking",
-            "infraflow-consumer-application",
-            "infraflow-consumer-data-platform",
+    sibling_root = base_platform.parent
+
+    present_siblings = 0
+    for spec in specs:
+        candidates = [c for c in (spec["repo_name"], spec["consumer_id"]) if c]
+        if any(_is_non_symlink_dir(sibling_root / name) for name in candidates):
+            present_siblings += 1
+
+    if specs and present_siblings == len(specs):
+        return FleetSelection(
+            root=sibling_root,
+            source="siblings_complete",
+            is_authoritative=False,
+            present_siblings=present_siblings,
+            total_consumers=len(specs),
         )
+
+    if present_siblings > 0:
+        return FleetSelection(
+            root=sibling_root,
+            source="siblings_partial",
+            is_authoritative=False,
+            present_siblings=present_siblings,
+            total_consumers=len(specs),
+        )
+
+    fixtures_root = base_platform / "fixtures" / "consumers"
+    workload_specs = [s["workload_type"] for s in specs if s["workload_type"]]
+    if _is_non_symlink_dir(fixtures_root) and (
+        not workload_specs or all(_is_non_symlink_dir(fixtures_root / w) for w in workload_specs)
     ):
-        return parent_dir
+        return FleetSelection(
+            root=fixtures_root,
+            source="fixtures",
+            is_authoritative=False,
+            present_siblings=0,
+            total_consumers=len(specs),
+        )
 
-    fixtures_consumers = base_platform / "fixtures" / "consumers"
-    if fixtures_consumers.is_dir():
-        return fixtures_consumers
+    return FleetSelection(
+        root=sibling_root,
+        source="missing",
+        is_authoritative=False,
+        present_siblings=0,
+        total_consumers=len(specs),
+    )
 
-    return parent_dir
+
+def resolve_consumer_directory(
+    selection: FleetSelection, consumer: Dict[str, Any]
+) -> Optional[Path]:
+    """
+    Resolves a single consumer directory strictly within the chosen FleetSelection
+    without falling back across disparate sources or substituting fixtures.
+    """
+    spec = _normalize_consumer_specs([consumer])[0]
+    repo_name = spec["repo_name"]
+    cid = spec["consumer_id"]
+    w_type = spec["workload_type"]
+
+    if selection.source in ("siblings_complete", "siblings_partial"):
+        candidates = [selection.root / name for name in (repo_name, cid) if name]
+    elif selection.source == "fixtures":
+        candidates = [selection.root / w_type] if w_type else []
+    elif selection.source in ("explicit_arg", "env"):
+        candidates = []
+        if repo_name:
+            candidates.append(selection.root / repo_name)
+        if cid:
+            candidates.append(selection.root / cid)
+        if w_type:
+            candidates.append(selection.root / w_type)
+            candidates.append(selection.root / "fixtures" / "consumers" / w_type)
+    else:
+        return None
+
+    for cand in candidates:
+        if _is_non_symlink_dir(cand):
+            return cand
+    return None
+
+
+def resolve_fleet_root(
+    platform_dir: Optional[Path] = None,
+    explicit_fleet_root: Optional[Path] = None,
+    consumers: Optional[Sequence[Dict[str, Any]]] = None,
+) -> Path:
+    """Resolves the local fleet directory containing consumer clones or embedded fixtures."""
+    return resolve_fleet_selection(
+        platform_dir=platform_dir,
+        explicit_fleet_root=explicit_fleet_root,
+        consumers=consumers,
+    ).root
 
 
 def find_binary(name: str) -> Optional[str]:

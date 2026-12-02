@@ -18,7 +18,9 @@ from infraflow.environment import (
     get_policies_dir as _default_get_policies_dir,
     get_repo_root as _default_get_repo_root,
     load_script_module as _default_load_script_module,
+    resolve_consumer_directory,
     resolve_facade_attr,
+    resolve_fleet_selection,
 )
 from infraflow.locking import (
     LocalFSDriver,
@@ -419,7 +421,7 @@ class CLIHandlers:
                 success, logs = camp_mod.execute_stage(
                     campaign=campaign,
                     stage_name=args.execute_stage,
-                    fleet_root=Path(args.fleet_root) if args.fleet_root else repo_root / "fleet",
+                    fleet_root=Path(args.fleet_root) if args.fleet_root else None,
                     platform_dir=Path(args.platform_dir) if args.platform_dir else repo_root,
                     dry_run=args.dry_run,
                 )
@@ -445,17 +447,23 @@ class CLIHandlers:
 
         manifest_path = PathValidator.validate_file(manifest_candidate)
         manifest_data = plan_mod.load_manifest(manifest_path)
-        fleet_root = Path(args.fleet_root) if args.fleet_root else repo_root / "fleet"
         platform_dir = Path(args.platform_dir) if args.platform_dir else repo_root
+        consumers_list = manifest_data.get("consumers", [])
+        selection = resolve_fleet_selection(
+            platform_dir=platform_dir,
+            explicit_fleet_root=Path(args.fleet_root) if args.fleet_root else None,
+            consumers=consumers_list,
+        )
 
-        fleet_reports: Dict[str, Any] = {}
-        if fleet_root.is_dir():
-            for c in manifest_data.get("consumers", []):
-                cid = c.get("consumer_id")
-                repo_name = c.get("repository", "").split("/")[-1]
-                consumer_repo_path = fleet_root / repo_name
-                if consumer_repo_path.is_dir():
-                    fleet_reports[cid] = plan_mod.audit_consumer_repo(consumer_repo_path, platform_dir)
+        fleet_reports: List[Dict[str, Any]] = []
+        missing_consumers: List[str] = []
+        for c in consumers_list:
+            cid = c.get("consumer_id")
+            consumer_repo_path = resolve_consumer_directory(selection, c)
+            if consumer_repo_path and consumer_repo_path.is_dir():
+                fleet_reports.append(plan_mod.inspect_consumer_repo(consumer_repo_path, c))
+            else:
+                missing_consumers.append(cid)
 
         if args.apply or args.rollback:
             target_stage = args.stage
@@ -464,7 +472,7 @@ class CLIHandlers:
             applied_actions: List[str] = []
             all_ok = True
 
-            for c in manifest_data.get("consumers", []):
+            for c in consumers_list:
                 cid = c.get("consumer_id")
                 if target_consumer and cid != target_consumer:
                     continue
@@ -476,11 +484,13 @@ class CLIHandlers:
                     continue
 
                 repo_name = c["repository"].split("/")[-1]
-                repo_path = fleet_root / repo_name
+                repo_path = resolve_consumer_directory(selection, c)
                 target_sha = c["rollback_sha"] if is_rollback else c["target_sha"]
 
-                if not repo_path.is_dir():
-                    applied_actions.append(f"[{cid}] Skipped: local consumer repo '{repo_path}' not found")
+                if not repo_path or not repo_path.is_dir():
+                    expected_path = selection.root / repo_name
+                    applied_actions.append(f"[{cid}] Failed: local consumer repo '{expected_path}' not found")
+                    all_ok = False
                     continue
 
                 ok, logs = plan_mod.apply_consumer_upgrade(repo_path, target_sha, is_rollback=is_rollback)
@@ -503,6 +513,20 @@ class CLIHandlers:
             return EXIT_OK if all_ok else EXIT_ERROR
 
         plan = plan_mod.generate_upgrade_plan(manifest_data, fleet_reports)
+        if selection.source in ("explicit_arg", "env", "siblings_partial") and missing_consumers:
+            msg = (
+                f"Incomplete fleet under authoritative {selection.source} root '{selection.root}': "
+                f"missing consumer(s): {', '.join(missing_consumers)}"
+            )
+            if args.json:
+                plan["fleet_source"] = selection.source
+                plan["missing_consumers"] = missing_consumers
+                plan["error"] = msg
+                print(json.dumps(SecretSanitizer.sanitize_obj(plan), indent=2))
+            else:
+                print(f"[FAIL] {msg}", file=sys.stderr)
+            return EXIT_ERROR
+
         if args.json:
             print(json.dumps(SecretSanitizer.sanitize_obj(plan), indent=2))
         else:
