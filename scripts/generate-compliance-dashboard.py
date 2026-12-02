@@ -349,10 +349,9 @@ def generate_compliance_report(
     manifest = load_fleet_manifest(manifest_path)
     consumers = manifest.get("consumers", [])
 
-    explicit_root = None if (fleet_root is None or str(fleet_root) == ".") else fleet_root
     selection = resolve_fleet_selection(
         platform_dir=resolve_platform_dir(_SCRIPT_REPO_ROOT),
-        explicit_fleet_root=explicit_root,
+        explicit_fleet_root=fleet_root,
         consumers=consumers,
     )
 

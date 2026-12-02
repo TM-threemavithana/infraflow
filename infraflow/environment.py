@@ -36,13 +36,16 @@ DEFAULT_CONSUMER_SPECS: Tuple[Dict[str, str], ...] = (
 
 @dataclass(frozen=True)
 class FleetSelection:
-    """Resolved fleet root and discovery mode enforcing single-source consistency."""
+    """Resolved fleet root, discovery source, and uniform directory layout."""
 
     root: Path
     source: str  # explicit_arg | env | siblings_complete | siblings_partial | fixtures | missing
+    layout: str  # repository | consumer_id | workload | incomplete
     is_authoritative: bool
+    is_complete: bool
     present_siblings: int
     total_consumers: int
+    partial_layout: Optional[str] = None
 
 
 def resolve_facade_attr(symbol_name: str, default: Any) -> Any:
@@ -139,91 +142,174 @@ def _normalize_consumer_specs(consumers: Optional[Sequence[Dict[str, Any]]]) -> 
     return specs
 
 
+def _spec_candidate_for_layout(root: Path, spec: Dict[str, str], layout: str) -> Optional[Path]:
+    """Returns the single expected consumer path inside root for a given layout name."""
+    if layout == "repository":
+        name = spec["repo_name"]
+    elif layout == "consumer_id":
+        name = spec["consumer_id"]
+    elif layout == "workload":
+        name = spec["workload_type"]
+    else:
+        return None
+    return (root / name) if name else None
+
+
+def _select_uniform_layout(root: Path, specs: List[Dict[str, str]]) -> Tuple[str, bool, Optional[str]]:
+    """
+    Evaluates candidate consumer layouts across the entire expected fleet.
+    Returns (layout, is_complete, partial_layout) without mixing directories from
+    disparate layouts or falling back to nested fixtures.
+    """
+    if not specs or not _is_non_symlink_dir(root):
+        return "incomplete", False, None
+
+    best_partial_layout: Optional[str] = None
+    best_partial_count = 0
+
+    for layout in ("repository", "consumer_id", "workload"):
+        matches = 0
+        for spec in specs:
+            cand = _spec_candidate_for_layout(root, spec, layout)
+            if cand is not None and _is_non_symlink_dir(cand):
+                matches += 1
+        if matches == len(specs):
+            return layout, True, layout
+        if matches > best_partial_count:
+            best_partial_count = matches
+            best_partial_layout = layout
+
+    return "incomplete", False, best_partial_layout
+
+
 def resolve_fleet_selection(
     platform_dir: Optional[Path] = None,
     explicit_fleet_root: Optional[Path] = None,
     consumers: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> FleetSelection:
     """
-    Resolves fleet root consistently across all platform tools without mixing real
-    sibling checkouts and test fixtures.
+    Resolves fleet root and uniform directory layout consistently across all tools.
 
     Precedence:
-      1. explicit_fleet_root (--fleet-root) is strictly authoritative.
+      1. explicit_fleet_root (any supplied Path, including Path(".")) is strictly authoritative.
       2. INFRAFLOW_FLEET_ROOT environment variable is strictly authoritative.
-      3. Automatic discovery checks sibling repositories alongside platform_dir:
-         - All expected siblings present -> select sibling root ("siblings_complete").
-         - Partially present siblings -> stay on sibling root and fail closed ("siblings_partial").
-         - Zero siblings present -> select complete fixtures/consumers root if available ("fixtures"),
-           otherwise "missing".
+      3. When explicit_fleet_root is None and INFRAFLOW_FLEET_ROOT is unset, automatic
+         discovery evaluates sibling repositories next to platform_dir:
+         - Complete sibling fleet -> ("siblings_complete", uniform layout, is_complete=True)
+         - Partial sibling fleet -> ("siblings_partial", "incomplete", is_complete=False)
+         - Zero siblings -> ("fixtures", "workload", is_complete=True) when complete fixtures exist,
+           otherwise ("missing", "incomplete", is_complete=False).
     """
     specs = _normalize_consumer_specs(consumers)
 
     if explicit_fleet_root is not None:
+        root = Path(explicit_fleet_root).expanduser().resolve()
+        layout, is_complete, partial_layout = _select_uniform_layout(root, specs)
         return FleetSelection(
-            root=Path(explicit_fleet_root).expanduser().resolve(),
+            root=root,
             source="explicit_arg",
+            layout=layout,
             is_authoritative=True,
+            is_complete=is_complete,
             present_siblings=0,
             total_consumers=len(specs),
+            partial_layout=partial_layout,
         )
 
     env_fleet = os.environ.get("INFRAFLOW_FLEET_ROOT", "").strip()
     if env_fleet:
+        root = Path(env_fleet).expanduser().resolve()
+        layout, is_complete, partial_layout = _select_uniform_layout(root, specs)
         return FleetSelection(
-            root=Path(env_fleet).expanduser().resolve(),
+            root=root,
             source="env",
+            layout=layout,
             is_authoritative=True,
+            is_complete=is_complete,
             present_siblings=0,
             total_consumers=len(specs),
+            partial_layout=partial_layout,
         )
 
     base_platform = platform_dir.resolve() if platform_dir else resolve_platform_dir()
     sibling_root = base_platform.parent
 
-    present_siblings = 0
-    for spec in specs:
-        candidates = [c for c in (spec["repo_name"], spec["consumer_id"]) if c]
-        if any(_is_non_symlink_dir(sibling_root / name) for name in candidates):
-            present_siblings += 1
+    repo_matches = sum(
+        1
+        for spec in specs
+        if spec["repo_name"] and _is_non_symlink_dir(sibling_root / spec["repo_name"])
+    )
+    cid_matches = sum(
+        1
+        for spec in specs
+        if spec["consumer_id"] and _is_non_symlink_dir(sibling_root / spec["consumer_id"])
+    )
+    present_siblings = max(repo_matches, cid_matches)
 
-    if specs and present_siblings == len(specs):
+    if specs and repo_matches == len(specs):
         return FleetSelection(
             root=sibling_root,
             source="siblings_complete",
+            layout="repository",
             is_authoritative=False,
-            present_siblings=present_siblings,
+            is_complete=True,
+            present_siblings=len(specs),
             total_consumers=len(specs),
+            partial_layout="repository",
+        )
+    if specs and cid_matches == len(specs):
+        return FleetSelection(
+            root=sibling_root,
+            source="siblings_complete",
+            layout="consumer_id",
+            is_authoritative=False,
+            is_complete=True,
+            present_siblings=len(specs),
+            total_consumers=len(specs),
+            partial_layout="consumer_id",
         )
 
     if present_siblings > 0:
+        partial = "repository" if repo_matches >= cid_matches else "consumer_id"
         return FleetSelection(
             root=sibling_root,
             source="siblings_partial",
+            layout="incomplete",
             is_authoritative=False,
+            is_complete=False,
             present_siblings=present_siblings,
             total_consumers=len(specs),
+            partial_layout=partial,
         )
 
     fixtures_root = base_platform / "fixtures" / "consumers"
     workload_specs = [s["workload_type"] for s in specs if s["workload_type"]]
     if _is_non_symlink_dir(fixtures_root) and (
-        not workload_specs or all(_is_non_symlink_dir(fixtures_root / w) for w in workload_specs)
+        bool(specs)
+        and bool(workload_specs)
+        and len(workload_specs) == len(specs)
+        and all(_is_non_symlink_dir(fixtures_root / w) for w in workload_specs)
     ):
         return FleetSelection(
             root=fixtures_root,
             source="fixtures",
+            layout="workload",
             is_authoritative=False,
+            is_complete=True,
             present_siblings=0,
             total_consumers=len(specs),
+            partial_layout="workload",
         )
 
     return FleetSelection(
         root=sibling_root,
         source="missing",
+        layout="incomplete",
         is_authoritative=False,
+        is_complete=False,
         present_siblings=0,
         total_consumers=len(specs),
+        partial_layout=None,
     )
 
 
@@ -231,33 +317,16 @@ def resolve_consumer_directory(
     selection: FleetSelection, consumer: Dict[str, Any]
 ) -> Optional[Path]:
     """
-    Resolves a single consumer directory strictly within the chosen FleetSelection
-    without falling back across disparate sources or substituting fixtures.
+    Resolves a single consumer directory strictly under the chosen uniform layout.
+    Never mixes directories across layouts or substitutes nested fixtures.
     """
     spec = _normalize_consumer_specs([consumer])[0]
-    repo_name = spec["repo_name"]
-    cid = spec["consumer_id"]
-    w_type = spec["workload_type"]
-
-    if selection.source in ("siblings_complete", "siblings_partial"):
-        candidates = [selection.root / name for name in (repo_name, cid) if name]
-    elif selection.source == "fixtures":
-        candidates = [selection.root / w_type] if w_type else []
-    elif selection.source in ("explicit_arg", "env"):
-        candidates = []
-        if repo_name:
-            candidates.append(selection.root / repo_name)
-        if cid:
-            candidates.append(selection.root / cid)
-        if w_type:
-            candidates.append(selection.root / w_type)
-            candidates.append(selection.root / "fixtures" / "consumers" / w_type)
-    else:
+    active_layout = selection.layout if selection.is_complete else selection.partial_layout
+    if not active_layout:
         return None
-
-    for cand in candidates:
-        if _is_non_symlink_dir(cand):
-            return cand
+    cand = _spec_candidate_for_layout(selection.root, spec, active_layout)
+    if cand is not None and _is_non_symlink_dir(cand):
+        return cand
     return None
 
 

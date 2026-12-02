@@ -418,7 +418,7 @@ class TestComplianceDashboard(unittest.TestCase):
             sys.executable,
             str(REPO_ROOT / "scripts" / "generate-compliance-dashboard.py"),
             "--manifest", str(self.manifest_path),
-            "--fleet-root", str(REPO_ROOT),
+            "--fleet-root", str(REPO_ROOT / "fixtures" / "consumers"),
             "--output-json", str(out_json),
             "--output-markdown", str(out_md),
             "--output-html", str(out_html),
@@ -434,7 +434,7 @@ class TestComplianceDashboard(unittest.TestCase):
             sys.executable,
             str(REPO_ROOT / "scripts" / "generate-compliance-dashboard.py"),
             "--manifest", str(self.manifest_path),
-            "--fleet-root", str(REPO_ROOT),
+            "--fleet-root", str(REPO_ROOT / "fixtures" / "consumers"),
             "--enforce-threshold", "50.0",
         ]
         res = subprocess.run(cmd, capture_output=True, text=True)

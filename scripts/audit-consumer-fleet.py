@@ -43,18 +43,21 @@ except ImportError:
 DEFAULT_CONSUMER_REPOS = [
     {
         "name": "infraflow-consumer-networking",
+        "consumer_id": "consumer-networking",
         "owner": "TM-threemavithana",
         "workload": "networking",
         "expected_adapter": "aws",
     },
     {
         "name": "infraflow-consumer-application",
+        "consumer_id": "consumer-application",
         "owner": "TM-threemavithana",
         "workload": "application",
         "expected_adapter": "azure",
     },
     {
         "name": "infraflow-consumer-data-platform",
+        "consumer_id": "consumer-data-platform",
         "owner": "TM-threemavithana",
         "workload": "data-platform",
         "expected_adapter": "gcp",

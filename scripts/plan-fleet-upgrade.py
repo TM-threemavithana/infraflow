@@ -765,6 +765,23 @@ def main():
 
     # 6. Action: --apply or --rollback
     if args.apply or args.rollback:
+        if selection.source in ("explicit_arg", "env", "siblings_partial") and (not selection.is_complete or missing_consumers):
+            msg = (
+                f"Incomplete fleet under authoritative {selection.source} root '{selection.root}' "
+                f"(layout={selection.layout}): missing consumer(s): {', '.join(missing_consumers)}"
+            )
+            if args.json:
+                print(json.dumps({
+                    "success": False,
+                    "actions": [msg],
+                    "fleet_source": selection.source,
+                    "fleet_layout": selection.layout,
+                    "missing_consumers": missing_consumers,
+                }, indent=2))
+            else:
+                print(f"[FAIL] {msg}", file=sys.stderr)
+            sys.exit(1)
+
         target_stage = args.stage
         target_consumer = args.consumer
         is_rollback = args.rollback
@@ -808,13 +825,14 @@ def main():
 
     # 7. Action: --plan (Default)
     plan = generate_upgrade_plan(manifest, fleet_reports)
-    if selection.source in ("explicit_arg", "env", "siblings_partial") and missing_consumers:
+    if selection.source in ("explicit_arg", "env", "siblings_partial") and (not selection.is_complete or missing_consumers):
         msg = (
-            f"Incomplete fleet under authoritative {selection.source} root '{selection.root}': "
-            f"missing consumer(s): {', '.join(missing_consumers)}"
+            f"Incomplete fleet under authoritative {selection.source} root '{selection.root}' "
+            f"(layout={selection.layout}): missing consumer(s): {', '.join(missing_consumers)}"
         )
         if args.json:
             plan["fleet_source"] = selection.source
+            plan["fleet_layout"] = selection.layout
             plan["missing_consumers"] = missing_consumers
             plan["error"] = msg
             print(json.dumps(plan, indent=2))

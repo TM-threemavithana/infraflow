@@ -5021,7 +5021,7 @@ fi
 # Test 22.7: generate-compliance-dashboard.py executes successfully against fleet manifest
 if python3 "${REPO_ROOT}/scripts/generate-compliance-dashboard.py" \
     --manifest "${REPO_ROOT}/config/fleet-manifest.yaml" \
-    --fleet-root "${REPO_ROOT}" >/dev/null 2>&1; then
+    --fleet-root "${REPO_ROOT}/fixtures/consumers" >/dev/null 2>&1; then
   record_pass "Compliance Tooling [7/15]: scripts/generate-compliance-dashboard.py executed successfully"
 else
   record_fail "Compliance Tooling [7/15]: Execution" "generate-compliance-dashboard.py failed to execute"
@@ -5031,7 +5031,7 @@ fi
 TMP_DASH_JSON="$(mktemp -t dash_XXXXXX.json)"
 if python3 "${REPO_ROOT}/scripts/generate-compliance-dashboard.py" \
     --manifest "${REPO_ROOT}/config/fleet-manifest.yaml" \
-    --fleet-root "${REPO_ROOT}" \
+    --fleet-root "${REPO_ROOT}/fixtures/consumers" \
     --output-json "${TMP_DASH_JSON}" >/dev/null 2>&1; then
   if grep -q '"fleet_compliance_score"' "${TMP_DASH_JSON}" && grep -q '"fleet_status"' "${TMP_DASH_JSON}"; then
     record_pass "Compliance Reporting [8/15]: Generated valid JSON report with fleet metrics"
@@ -5047,7 +5047,7 @@ rm -f "${TMP_DASH_JSON}"
 TMP_DASH_MD="$(mktemp -t dash_XXXXXX.md)"
 if python3 "${REPO_ROOT}/scripts/generate-compliance-dashboard.py" \
     --manifest "${REPO_ROOT}/config/fleet-manifest.yaml" \
-    --fleet-root "${REPO_ROOT}" \
+    --fleet-root "${REPO_ROOT}/fixtures/consumers" \
     --output-markdown "${TMP_DASH_MD}" >/dev/null 2>&1; then
   if grep -q "InfraFlow Central Fleet Compliance & Observability Dashboard" "${TMP_DASH_MD}" && \
      grep -q "Multi-Tenant Workload Posture" "${TMP_DASH_MD}"; then
@@ -5064,7 +5064,7 @@ rm -f "${TMP_DASH_MD}"
 TMP_DASH_HTML="$(mktemp -t dash_XXXXXX.html)"
 if python3 "${REPO_ROOT}/scripts/generate-compliance-dashboard.py" \
     --manifest "${REPO_ROOT}/config/fleet-manifest.yaml" \
-    --fleet-root "${REPO_ROOT}" \
+    --fleet-root "${REPO_ROOT}/fixtures/consumers" \
     --output-html "${TMP_DASH_HTML}" >/dev/null 2>&1; then
   if grep -q "<!DOCTYPE html>" "${TMP_DASH_HTML}" && \
      ! grep -q "https://cdn." "${TMP_DASH_HTML}" && \
@@ -5081,7 +5081,7 @@ rm -f "${TMP_DASH_HTML}"
 # Test 22.11: generate-compliance-dashboard.py enforces minimum threshold gate
 if python3 "${REPO_ROOT}/scripts/generate-compliance-dashboard.py" \
     --manifest "${REPO_ROOT}/config/fleet-manifest.yaml" \
-    --fleet-root "${REPO_ROOT}" \
+    --fleet-root "${REPO_ROOT}/fixtures/consumers" \
     --enforce-threshold 80.0 >/dev/null 2>&1; then
   record_pass "Compliance Gate [11/15]: Dashboard generator passes when fleet score exceeds mandatory threshold"
 else
@@ -5345,7 +5345,7 @@ python3 "${REPO_ROOT}/scripts/simulate-drift.py" \
 TMP_COMP_JSON="$(mktemp -t comp_drift_XXXXXX.json)"
 if python3 "${REPO_ROOT}/scripts/generate-compliance-dashboard.py" \
     --manifest "${REPO_ROOT}/config/fleet-manifest.yaml" \
-    --fleet-root "${REPO_ROOT}" \
+    --fleet-root "${REPO_ROOT}/fixtures/consumers" \
     --drift-dir "${TMP_DRIFT_DIR}" \
     --output-json "${TMP_COMP_JSON}" >/dev/null 2>&1; then
   if grep -q '"drift_summary"' "${TMP_COMP_JSON}" && \

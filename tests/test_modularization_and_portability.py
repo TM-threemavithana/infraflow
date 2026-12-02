@@ -19,6 +19,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Optional
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -722,6 +723,377 @@ class TestPortabilityAndEnvironmentIndependence(unittest.TestCase):
             )
             self.assertEqual(r_cli_apply.returncode, infraflow_cli.EXIT_ERROR)
             self.assertFalse(json.loads(r_cli_apply.stdout)["success"])
+
+    def _assert_all_tools_reject_incomplete_layout(
+        self,
+        *,
+        plat: Path,
+        manifest_p: Path,
+        target_root: Path,
+        work_cwd: Path,
+        env: dict[str, str],
+        pass_explicit_cli_root: bool,
+        fleet_root_arg_str: Optional[str] = None,
+    ) -> None:
+        """Verifies audit, plan, apply, campaign, and dashboard all fail closed with no mixing."""
+        root_flags = ["--fleet-root", fleet_root_arg_str or str(target_root)] if pass_explicit_cli_root else []
+
+        # 1. Audit fails closed
+        r_aud = subprocess.run(
+            [sys.executable, str(plat / "scripts" / "audit-consumer-fleet.py"), "--platform-dir", str(plat), *root_flags, "--json"],
+            cwd=str(work_cwd),
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r_aud.returncode, 1, r_aud.stdout + r_aud.stderr)
+        aud = json.loads(r_aud.stdout)
+        self.assertFalse(aud["compliant"])
+        for rep in aud["reports"]:
+            if rep.get("path"):
+                self.assertNotIn("fixtures/consumers", rep["path"])
+
+        # 2. Plan & Apply fail closed (planner script and CLI)
+        for runner_cmd in (
+            [sys.executable, str(plat / "scripts" / "plan-fleet-upgrade.py")],
+            [sys.executable, "-m", "infraflow.cli", "upgrade"],
+        ):
+            r_p = subprocess.run(
+                [*runner_cmd, "--manifest", str(manifest_p), "--platform-dir", str(plat), *root_flags, "--plan", "--json"],
+                cwd=str(work_cwd),
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(r_p.returncode, 1, r_p.stdout + r_p.stderr)
+            p_data = json.loads(r_p.stdout)
+            self.assertEqual(p_data["fleet_layout"], "incomplete")
+            self.assertTrue(p_data["missing_consumers"])
+
+            r_a = subprocess.run(
+                [*runner_cmd, "--manifest", str(manifest_p), "--platform-dir", str(plat), *root_flags, "--apply", "--stage", "canary", "--json"],
+                cwd=str(work_cwd),
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(r_a.returncode, 1, r_a.stdout + r_a.stderr)
+            self.assertFalse(json.loads(r_a.stdout)["success"])
+
+        # 3. Campaign orchestration fails closed even on canary stage
+        camp_file = work_cwd / "camp_reject.json"
+        subprocess.run(
+            [
+                sys.executable,
+                str(plat / "scripts" / "orchestrate-campaign.py"),
+                "--create",
+                "--target-sha", "be51718f06a2662099500a710e93e6e8201b4f1c",
+                "--manifest", str(manifest_p),
+                "--campaign-file", str(camp_file),
+            ],
+            cwd=str(work_cwd),
+            env=env,
+            check=True,
+            capture_output=True,
+        )
+        r_camp = subprocess.run(
+            [
+                sys.executable,
+                str(plat / "scripts" / "orchestrate-campaign.py"),
+                "--execute-stage", "canary",
+                "--campaign-file", str(camp_file),
+                "--platform-dir", str(plat),
+                *root_flags,
+                "--dry-run",
+            ],
+            cwd=str(work_cwd),
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r_camp.returncode, 1, r_camp.stdout + r_camp.stderr)
+        self.assertIn("Incomplete fleet", r_camp.stdout)
+
+        # 4. Compliance dashboard reports missing consumers as 0.0 / NON_COMPLIANT and fails strict gate
+        dash_out = work_cwd / "dash_reject.json"
+        r_dash = subprocess.run(
+            [
+                sys.executable,
+                str(plat / "scripts" / "generate-compliance-dashboard.py"),
+                "--manifest", str(manifest_p),
+                *root_flags,
+                "--output-json", str(dash_out),
+                "--enforce-threshold", "80.0",
+            ],
+            cwd=str(work_cwd),
+            env={**env, "INFRAFLOW_PLATFORM_DIR": str(plat)},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r_dash.returncode, 1, r_dash.stdout + r_dash.stderr)
+        dash_json = json.loads(dash_out.read_text(encoding="utf-8"))
+        self.assertEqual(dash_json["fleet_summary"]["fleet_status"], "NON_COMPLIANT")
+        self.assertTrue(any(not c["exists_locally"] and c["status"] == "NON_COMPLIANT" for c in dash_json["consumers"]))
+
+    def test_12_explicit_complete_uniform_layouts_succeed_across_all_tools(self):
+        # Covers uniform repository, consumer_id, and explicit workload fixture layouts
+        with tempfile.TemporaryDirectory(prefix="infraflow-uniform-layouts-") as td:
+            base = Path(td)
+            plat, manifest_p = self._build_isolated_platform_sandbox(base, [])
+            clean_env = {
+                "PATH": os.environ.get("PATH", ""),
+                "PYTHONPATH": str(REPO_ROOT),
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "INFRAFLOW_PLATFORM_DIR": str(plat),
+            }
+
+            layout_specs = [
+                (
+                    "repository",
+                    base / "layout-repo",
+                    {
+                        "networking": "infraflow-consumer-networking",
+                        "application": "infraflow-consumer-application",
+                        "data-platform": "infraflow-consumer-data-platform",
+                    },
+                ),
+                (
+                    "consumer_id",
+                    base / "layout-cid",
+                    {
+                        "networking": "consumer-networking",
+                        "application": "consumer-application",
+                        "data-platform": "consumer-data-platform",
+                    },
+                ),
+                (
+                    "workload",
+                    plat / "fixtures" / "consumers",
+                    None,  # already populated in sandbox fixtures/consumers
+                ),
+            ]
+
+            for expected_layout, root_dir, dir_map in layout_specs:
+                with self.subTest(layout=expected_layout):
+                    if dir_map is not None:
+                        for w, target_name in dir_map.items():
+                            shutil.copytree(REPO_ROOT / "fixtures" / "consumers" / w, root_dir / target_name)
+
+                    sel = infraflow_env.resolve_fleet_selection(platform_dir=plat, explicit_fleet_root=root_dir)
+                    self.assertTrue(sel.is_complete)
+                    self.assertEqual(sel.layout, expected_layout)
+
+                    r_aud = subprocess.run(
+                        [sys.executable, str(plat / "scripts" / "audit-consumer-fleet.py"), "--platform-dir", str(plat), "--fleet-root", str(root_dir), "--json"],
+                        cwd=str(base),
+                        env=clean_env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(r_aud.returncode, 0, r_aud.stderr)
+                    aud_data = json.loads(r_aud.stdout)
+                    self.assertTrue(aud_data["compliant"])
+                    for rep in aud_data["reports"]:
+                        self.assertTrue(rep["path"].startswith(str(root_dir.resolve())))
+
+                    r_plan = subprocess.run(
+                        [sys.executable, str(plat / "scripts" / "plan-fleet-upgrade.py"), "--manifest", str(manifest_p), "--platform-dir", str(plat), "--fleet-root", str(root_dir), "--plan", "--json"],
+                        cwd=str(base),
+                        env=clean_env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(r_plan.returncode, 0, r_plan.stderr)
+
+                    dash_json = base / f"dash_{expected_layout}.json"
+                    r_dash = subprocess.run(
+                        [sys.executable, str(plat / "scripts" / "generate-compliance-dashboard.py"), "--manifest", str(manifest_p), "--fleet-root", str(root_dir), "--output-json", str(dash_json), "--enforce-threshold", "90.0"],
+                        cwd=str(base),
+                        env=clean_env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(r_dash.returncode, 0, r_dash.stderr)
+                    dash_loaded = json.loads(dash_json.read_text(encoding="utf-8"))
+                    self.assertGreaterEqual(dash_loaded["fleet_summary"]["fleet_compliance_score"], 90.0)
+                    self.assertTrue(all(c["exists_locally"] for c in dash_loaded["consumers"]))
+
+                    camp_file = base / f"camp_{expected_layout}.json"
+                    subprocess.run(
+                        [
+                            sys.executable, str(plat / "scripts" / "orchestrate-campaign.py"),
+                            "--create", "--target-sha", "be51718f06a2662099500a710e93e6e8201b4f1c",
+                            "--manifest", str(manifest_p), "--campaign-file", str(camp_file),
+                        ],
+                        cwd=str(base), env=clean_env, check=True, capture_output=True,
+                    )
+                    r_camp = subprocess.run(
+                        [
+                            sys.executable, str(plat / "scripts" / "orchestrate-campaign.py"),
+                            "--execute-stage", "all", "--campaign-file", str(camp_file),
+                            "--platform-dir", str(plat), "--fleet-root", str(root_dir), "--dry-run",
+                        ],
+                        cwd=str(base), env=clean_env, capture_output=True, text=True,
+                    )
+                    self.assertEqual(r_camp.returncode, 0, r_camp.stdout + r_camp.stderr)
+
+    def test_13_mixed_explicit_roots_and_incomplete_nested_fixtures_fail_closed(self):
+        # Covers:
+        # - 2 repository dirs + 1 nested fixture (root/fixtures/consumers/data-platform)
+        # - 2 repository dirs + 1 workload fallback (root/data-platform)
+        # - incomplete nested fixtures (root = platform checkout or root/fixtures/consumers missing 1)
+        # - INFRAFLOW_FLEET_ROOT with mixed layouts (repository + consumer_id + workload)
+        with tempfile.TemporaryDirectory(prefix="infraflow-mixed-layouts-") as td:
+            base = Path(td)
+            plat, manifest_p = self._build_isolated_platform_sandbox(base, [])
+            clean_env = {
+                "PATH": os.environ.get("PATH", ""),
+                "PYTHONPATH": str(REPO_ROOT),
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "INFRAFLOW_PLATFORM_DIR": str(plat),
+            }
+
+            # Case A: 2 repo dirs + 1 nested fixture
+            mix_nested = base / "mix-nested"
+            shutil.copytree(REPO_ROOT / "fixtures" / "consumers" / "networking", mix_nested / "infraflow-consumer-networking")
+            shutil.copytree(REPO_ROOT / "fixtures" / "consumers" / "application", mix_nested / "infraflow-consumer-application")
+            shutil.copytree(REPO_ROOT / "fixtures" / "consumers" / "data-platform", mix_nested / "fixtures" / "consumers" / "data-platform")
+            work_a = base / "work_a"
+            work_a.mkdir()
+            self._assert_all_tools_reject_incomplete_layout(
+                plat=plat, manifest_p=manifest_p, target_root=mix_nested, work_cwd=work_a, env=clean_env, pass_explicit_cli_root=True
+            )
+
+            # Case B: 2 repo dirs + 1 workload dir
+            mix_workload = base / "mix-workload"
+            shutil.copytree(REPO_ROOT / "fixtures" / "consumers" / "networking", mix_workload / "infraflow-consumer-networking")
+            shutil.copytree(REPO_ROOT / "fixtures" / "consumers" / "application", mix_workload / "infraflow-consumer-application")
+            shutil.copytree(REPO_ROOT / "fixtures" / "consumers" / "data-platform", mix_workload / "data-platform")
+            work_b = base / "work_b"
+            work_b.mkdir()
+            self._assert_all_tools_reject_incomplete_layout(
+                plat=plat, manifest_p=manifest_p, target_root=mix_workload, work_cwd=work_b, env=clean_env, pass_explicit_cli_root=True
+            )
+
+            # Case C: nested fixtures in explicit root (platform checkout OR partial nested fixtures)
+            inc_nested_fixtures = base / "inc-nested-fixtures"
+            shutil.copytree(REPO_ROOT / "fixtures" / "consumers" / "networking", inc_nested_fixtures / "fixtures" / "consumers" / "networking")
+            shutil.copytree(REPO_ROOT / "fixtures" / "consumers" / "application", inc_nested_fixtures / "fixtures" / "consumers" / "application")
+            work_c1 = base / "work_c1"
+            work_c1.mkdir()
+            self._assert_all_tools_reject_incomplete_layout(
+                plat=plat, manifest_p=manifest_p, target_root=inc_nested_fixtures, work_cwd=work_c1, env=clean_env, pass_explicit_cli_root=True
+            )
+            # Passing platform checkout itself as explicit --fleet-root must NOT auto-unwrap nested fixtures/consumers
+            work_c2 = base / "work_c2"
+            work_c2.mkdir()
+            self._assert_all_tools_reject_incomplete_layout(
+                plat=plat, manifest_p=manifest_p, target_root=plat, work_cwd=work_c2, env=clean_env, pass_explicit_cli_root=True
+            )
+
+            # Case D: explicit INFRAFLOW_FLEET_ROOT with mixed repository + consumer_id + workload layouts
+            env_mixed = base / "env-mixed"
+            shutil.copytree(REPO_ROOT / "fixtures" / "consumers" / "networking", env_mixed / "infraflow-consumer-networking")
+            shutil.copytree(REPO_ROOT / "fixtures" / "consumers" / "application", env_mixed / "consumer-application")
+            shutil.copytree(REPO_ROOT / "fixtures" / "consumers" / "data-platform", env_mixed / "data-platform")
+            work_d = base / "work_d"
+            work_d.mkdir()
+            self._assert_all_tools_reject_incomplete_layout(
+                plat=plat,
+                manifest_p=manifest_p,
+                target_root=env_mixed,
+                work_cwd=work_d,
+                env={**clean_env, "INFRAFLOW_FLEET_ROOT": str(env_mixed)},
+                pass_explicit_cli_root=False,
+            )
+
+    def test_14_explicit_dot_fleet_root_is_authoritative_while_none_uses_auto_discovery(self):
+        # Verifies Task 2: None is the sole indicator of automatic discovery; Path('.') is authoritative
+        with tempfile.TemporaryDirectory(prefix="infraflow-dot-root-") as td:
+            base = Path(td)
+            plat, manifest_p = self._build_isolated_platform_sandbox(
+                base, ["networking", "application", "data-platform"]
+            )
+            clean_env = {
+                "PATH": os.environ.get("PATH", ""),
+                "PYTHONPATH": str(REPO_ROOT),
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "INFRAFLOW_PLATFORM_DIR": str(plat),
+            }
+
+            # Direct unit check: orchestrate-campaign & generate-compliance-dashboard treat Path('.') as authoritative
+            oc_spec = importlib.util.spec_from_file_location("oc_dot_chk", str(plat / "scripts" / "orchestrate-campaign.py"))
+            oc_mod = importlib.util.module_from_spec(oc_spec)
+            oc_spec.loader.exec_module(oc_mod)
+
+            gcd_spec = importlib.util.spec_from_file_location("gcd_dot_chk", str(plat / "scripts" / "generate-compliance-dashboard.py"))
+            gcd_mod = importlib.util.module_from_spec(gcd_spec)
+            gcd_spec.loader.exec_module(gcd_mod)
+
+            empty_cwd = base / "empty_cwd"
+            empty_cwd.mkdir()
+            orig_cwd = os.getcwd()
+            try:
+                os.chdir(empty_cwd)
+                with mock.patch.dict(os.environ, clean_env, clear=True):
+                    # Explicit Path(".") -> authoritative empty directory -> None / NON_COMPLIANT
+                    self.assertIsNone(
+                        oc_mod.resolve_consumer_path(
+                            {"consumer_id": "consumer-networking", "repository": "o/infraflow-consumer-networking", "workload_type": "networking"},
+                            fleet_root=Path("."),
+                            platform_dir=plat,
+                        )
+                    )
+                    dash_dot = gcd_mod.generate_compliance_report(manifest_p, fleet_root=Path("."))
+                    self.assertEqual(dash_dot["fleet_summary"]["fleet_compliance_score"], 0.0)
+                    self.assertEqual(dash_dot["fleet_summary"]["fleet_status"], "NON_COMPLIANT")
+
+                    # None -> automatic discovery -> finds complete sibling repos in base!
+                    resolved_auto = oc_mod.resolve_consumer_path(
+                        {"consumer_id": "consumer-networking", "repository": "o/infraflow-consumer-networking", "workload_type": "networking"},
+                        fleet_root=None,
+                        platform_dir=plat,
+                    )
+                    self.assertIsNotNone(resolved_auto)
+                    self.assertEqual(resolved_auto.resolve(), (base / "infraflow-consumer-networking").resolve())
+
+                    dash_auto = gcd_mod.generate_compliance_report(manifest_p, fleet_root=None)
+                    self.assertGreaterEqual(dash_auto["fleet_summary"]["fleet_compliance_score"], 90.0)
+                    self.assertTrue(all(c["exists_locally"] for c in dash_auto["consumers"]))
+            finally:
+                os.chdir(orig_cwd)
+
+            # CLI integration: explicit '--fleet-root .' in empty_cwd fails closed across all tools even though base has all 3 siblings
+            self._assert_all_tools_reject_incomplete_layout(
+                plat=plat,
+                manifest_p=manifest_p,
+                target_root=empty_cwd,
+                work_cwd=empty_cwd,
+                env=clean_env,
+                pass_explicit_cli_root=True,
+                fleet_root_arg_str=".",
+            )
+
+            # CLI integration: explicit '--fleet-root .' when cwd IS fixtures/consumers succeeds
+            r_dash_ok = subprocess.run(
+                [sys.executable, str(plat / "scripts" / "generate-compliance-dashboard.py"), "--manifest", str(manifest_p), "--fleet-root", ".", "--enforce-threshold", "90.0"],
+                cwd=str(plat / "fixtures" / "consumers"),
+                env=clean_env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(r_dash_ok.returncode, 0, r_dash_ok.stdout + r_dash_ok.stderr)
+
+            # CLI integration: omitting '--fleet-root' (None) from unrelated empty_cwd still auto-discovers complete fleet
+            r_aud_auto = subprocess.run(
+                [sys.executable, str(plat / "scripts" / "audit-consumer-fleet.py"), "--platform-dir", str(plat), "--json"],
+                cwd=str(empty_cwd),
+                env=clean_env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(r_aud_auto.returncode, 0, r_aud_auto.stdout + r_aud_auto.stderr)
+            self.assertTrue(json.loads(r_aud_auto.stdout)["compliant"])
 
 
 if __name__ == "__main__":

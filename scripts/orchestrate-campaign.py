@@ -155,12 +155,12 @@ def resolve_consumer_path(
 ) -> Optional[Path]:
     """
     Resolves the local repository or fixture path for a consumer under consistent
-    single-source fleet discovery rules. Explicit fleet roots never fall back to fixtures.
+    single-layout fleet discovery rules. Any supplied fleet_root (including Path('.'))
+    is authoritative; None triggers automatic discovery.
     """
-    explicit_root = None if (fleet_root is None or str(fleet_root) == ".") else fleet_root
     selection = resolve_fleet_selection(
         platform_dir=platform_dir or resolve_platform_dir(_SCRIPT_REPO_ROOT),
-        explicit_fleet_root=explicit_root,
+        explicit_fleet_root=fleet_root,
         consumers=all_consumers if all_consumers is not None else [consumer],
     )
     return resolve_consumer_directory(selection, consumer)
@@ -433,7 +433,7 @@ def emit_campaign_telemetry(
 def execute_stage(
     campaign: Dict[str, Any],
     stage_name: str,
-    fleet_root: Path,
+    fleet_root: Optional[Path],
     platform_dir: Path,
     drift_dir: Optional[Path] = None,
     dry_run: bool = False,
@@ -543,18 +543,36 @@ def execute_stage(
     all_consumers_passed = True
     failed_consumer_ids: List[str] = []
     campaign_consumers = [c for st in campaign.get("stages", []) for c in st.get("consumers", [])]
+    fleet_selection = resolve_fleet_selection(
+        platform_dir=platform_dir,
+        explicit_fleet_root=fleet_root,
+        consumers=campaign_consumers,
+    )
+
+    if not fleet_selection.is_complete:
+        missing_cids = [
+            c["consumer_id"]
+            for c in campaign_consumers
+            if resolve_consumer_directory(fleet_selection, c) is None
+        ]
+        err = (
+            f"Incomplete fleet under {fleet_selection.source} root '{fleet_selection.root}' "
+            f"(layout={fleet_selection.layout}): missing consumer(s): {', '.join(missing_cids)}"
+        )
+        stage_logs.append(f"  ❌ {err}")
+        for consumer in target_stage.get("consumers", []):
+            consumer["status"] = "FAILED"
+            consumer["logs"].append(err)
+        target_stage["status"] = "FAILED"
+        campaign["status"] = "FAILED"
+        return False, stage_logs
 
     for consumer in target_stage.get("consumers", []):
         cid = consumer["consumer_id"]
         repo_name = consumer["repository"]
         stage_logs.append(f"\nEvaluating workload: {cid} ({repo_name})")
 
-        repo_path = resolve_consumer_path(
-            consumer,
-            fleet_root,
-            platform_dir=platform_dir,
-            all_consumers=campaign_consumers,
-        )
+        repo_path = resolve_consumer_directory(fleet_selection, consumer)
         if not repo_path:
             err = f"Workload local clone/fixture not found for '{cid}'."
             stage_logs.append(f"  ❌ {err}")
@@ -803,7 +821,7 @@ def execute_stage(
 
 def rollback_campaign(
     campaign: Dict[str, Any],
-    fleet_root: Path,
+    fleet_root: Optional[Path],
     platform_dir: Path,
     reason: str = "Operator manual rollback",
     dry_run: bool = False,
@@ -820,6 +838,24 @@ def rollback_campaign(
     restored_cids: List[str] = []
     rollback_errors: List[str] = []
     campaign_consumers = [c for st in campaign.get("stages", []) for c in st.get("consumers", [])]
+    fleet_selection = resolve_fleet_selection(
+        platform_dir=platform_dir,
+        explicit_fleet_root=fleet_root,
+        consumers=campaign_consumers,
+    )
+    if not fleet_selection.is_complete:
+        missing_cids = [
+            c["consumer_id"]
+            for c in campaign_consumers
+            if resolve_consumer_directory(fleet_selection, c) is None
+        ]
+        err = (
+            f"Incomplete fleet under {fleet_selection.source} root '{fleet_selection.root}' "
+            f"(layout={fleet_selection.layout}): missing consumer(s): {', '.join(missing_cids)}"
+        )
+        logs.append(f"  ❌ {err}")
+        rollback_errors.append(err)
+        return False, logs
 
     for stage in campaign.get("stages", []):
         for consumer in stage.get("consumers", []):
@@ -834,12 +870,7 @@ def rollback_campaign(
                     continue
 
                 logs.append(f"Rolling back workload: {cid} -> {rollback_sha[:7]}")
-                repo_path = resolve_consumer_path(
-                    consumer,
-                    fleet_root,
-                    platform_dir=platform_dir,
-                    all_consumers=campaign_consumers,
-                )
+                repo_path = resolve_consumer_directory(fleet_selection, consumer)
                 if not repo_path:
                     err = f"Local clone not found for '{cid}'; cannot apply file rollback."
                     logs.append(f"  ❌ {err}")
