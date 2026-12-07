@@ -30,12 +30,12 @@ jobs:
 
     steps:
       - name: "Checkout Platform Repository"
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: "Setup Python Environment"
-        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -45,21 +45,21 @@ jobs:
           python3 -m pip install --require-hashes -r requirements/runtime.txt
 
       - name: "Checkout Consumer Fleet: Networking (AWS)"
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: "TM-threemavithana/infraflow-consumer-networking"
           path: "fleet/infraflow-consumer-networking"
           persist-credentials: false
 
       - name: "Checkout Consumer Fleet: Application (Azure)"
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: "TM-threemavithana/infraflow-consumer-application"
           path: "fleet/infraflow-consumer-application"
           persist-credentials: false
 
       - name: "Checkout Consumer Fleet: Data Platform (GCP)"
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: "TM-threemavithana/infraflow-consumer-data-platform"
           path: "fleet/infraflow-consumer-data-platform"
@@ -133,7 +133,7 @@ jobs:
 
       - name: "Upload Compliance Dashboard Artifacts"
         if: always()
-        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: "infraflow-fleet-compliance-reports"
           path: |
